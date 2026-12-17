@@ -3,7 +3,6 @@
 package main
 
 /*
-#cgo android LDFLAGS: -Wl,-z,max-page-size=16384
 #include <stdlib.h>
 #include "jni_bridge.h"
 */
