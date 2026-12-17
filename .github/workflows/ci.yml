@@ -222,10 +222,7 @@ jobs:
           profile: pixel_6
           emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -feature -Vulkan
           disable-animations: true
-          script: |
-            python3 scripts/ci_walkthrough.py \
-              --apk android/app/build/outputs/apk/debug/app-x86_64-debug.apk \
-              --out ci-artifacts
+          script: python3 scripts/ci_walkthrough.py --apk android/app/build/outputs/apk/debug/app-x86_64-debug.apk --out ci-artifacts
 
       - name: Upload walkthrough screenshots & diagnostics
         if: always()
