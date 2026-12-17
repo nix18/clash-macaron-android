@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,12 +66,27 @@ type runningTun struct {
 	limit  *semaphore.Weighted
 }
 
-func (t *runningTun) socketHook(network, _ string, conn syscall.RawConn) error {
+func isLoopbackAddress(address string) bool {
+	if address == "" {
+		return false
+	}
+	host := address
+	if h, _, err := net.SplitHostPort(address); err == nil {
+		host = h
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
+}
+
+func (t *runningTun) socketHook(network, address string, conn syscall.RawConn) error {
 	if strings.HasPrefix(network, "unix") {
 		return nil
 	}
 	if !allowNewConnection() {
 		return errTooManyOpenFiles
+	}
+	if isLoopbackAddress(address) {
+		return nil
 	}
 	if err := t.limit.Acquire(context.Background(), 1); err != nil {
 		return err

@@ -302,9 +302,12 @@ export component TabHome inherits Rectangle {
 
                         HorizontalLayout {
                             spacing: 6px;
-                            IconActivity {
-                                size: 16px;
-                                color: Theme.accent-primary;
+                            VerticalLayout {
+                                alignment: center;
+                                IconActivity {
+                                    size: 16px;
+                                    color: Theme.accent-primary;
+                                }
                             }
                             Text {
                                 text: I18n.live-telemetry-title;
@@ -471,9 +474,12 @@ export component TabHome inherits Rectangle {
                         alignment: space-between;
                         HorizontalLayout {
                             spacing: 6px;
-                            IconShield {
-                                size: 16px;
-                                color: Theme.mint-fg;
+                            VerticalLayout {
+                                alignment: center;
+                                IconShield {
+                                    size: 16px;
+                                    color: Theme.mint-fg;
+                                }
                             }
                             Text {
                                 text: I18n.active-outbound-title;
@@ -519,9 +525,12 @@ export component TabHome inherits Rectangle {
                                 spacing: 8px;
                                 alignment: stretch;
 
-                                if (root.primary-exit-region != "") : MacaronBadge {
-                                    text: root.primary-exit-region;
-                                    hue: 1;
+                                if (root.primary-exit-region != "") : VerticalLayout {
+                                    alignment: center;
+                                    MacaronBadge {
+                                        text: root.primary-exit-region;
+                                        hue: 1;
+                                    }
                                 }
 
                                 Text {
@@ -534,9 +543,12 @@ export component TabHome inherits Rectangle {
                                     overflow: elide;
                                 }
 
-                                MacaronBadge {
-                                    text: root.primary-exit-delay-text;
-                                    hue: Theme.delay-hue(root.primary-exit-delay-tier);
+                                VerticalLayout {
+                                    alignment: center;
+                                    MacaronBadge {
+                                        text: root.primary-exit-delay-text;
+                                        hue: Theme.delay-hue(root.primary-exit-delay-tier);
+                                    }
                                 }
                             }
                         }

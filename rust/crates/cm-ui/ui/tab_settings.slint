@@ -62,9 +62,12 @@ export component TabSettings inherits Rectangle {
                         alignment: space-between;
                         HorizontalLayout {
                             spacing: 6px;
-                            IconApps {
-                                size: 16px;
-                                color: Theme.lavender-fg;
+                            VerticalLayout {
+                                alignment: center;
+                                IconApps {
+                                    size: 16px;
+                                    color: Theme.lavender-fg;
+                                }
                             }
                             Text {
                                 text: I18n.per-app-title;
@@ -171,9 +174,12 @@ export component TabSettings inherits Rectangle {
 
                     HorizontalLayout {
                         spacing: 6px;
-                        IconSettings {
-                            size: 16px;
-                            color: Theme.sky-fg;
+                        VerticalLayout {
+                            alignment: center;
+                            IconSettings {
+                                size: 16px;
+                                color: Theme.sky-fg;
+                            }
                         }
                         Text {
                             text: I18n.vpn-network-title;

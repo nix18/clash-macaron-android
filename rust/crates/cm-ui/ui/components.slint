@@ -46,6 +46,7 @@ export component MacaronButton inherits Rectangle {
     callback clicked();
 
     min-height: Theme.tap-min;
+    vertical-stretch: 0;
     border-radius: Theme.radius-pill;
     border-width: 1px;
     opacity: enabled ? (ta.pressed ? 0.84 : 1.0) : 0.48;
@@ -80,7 +81,10 @@ export component MacaronButton inherits Rectangle {
         padding-bottom: 8px;
         spacing: 6px;
         alignment: center;
-        @children
+        VerticalLayout {
+            alignment: center;
+            @children
+        }
         if (root.text != "") : Text {
             text: root.text;
             font-size: 13px;
@@ -104,6 +108,7 @@ export component MacaronChip inherits Rectangle {
     callback clicked();
 
     min-height: Theme.tap-min;
+    vertical-stretch: 0;
     border-radius: Theme.radius-chip;
     border-width: 1px;
     background: active ? Theme.hue-bg(hue) : Theme.bg-card;
@@ -184,7 +189,8 @@ export component MacaronLineEdit inherits Rectangle {
     callback edited(string);
     callback accepted(string);
 
-    min-height: Theme.tap-min;
+    height: Theme.tap-min;
+    vertical-stretch: 0;
     border-radius: Theme.radius-pill;
     background: Theme.bg-input;
     border-width: input.has-focus ? 1.5px : 1px;

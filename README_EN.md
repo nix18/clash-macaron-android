@@ -117,7 +117,7 @@ Every pull request and release tag passes three independent automated gates:
 - **Rust** `stable` with `aarch64-linux-android` &amp; `x86_64-linux-android` targets + [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk)
 - **Go** `1.23+`
 - **JDK** `17` &amp; **Gradle** `8.11.1`
-- **Android SDK** (API 35) &amp; **Android NDK** `28.0.12433566`
+- **Android SDK** (API 35) &amp; **Android NDK** `30.0.16248370`
 - **Python 3** (`fonttools` for font subsetting; `Pillow` for emulator walkthrough)
 
 ### Build Commands (`arm64-v8a`)
@@ -128,7 +128,7 @@ Every pull request and release tag passes three independent automated gates:
 python3 scripts/subset_font.py --verify-coverage
 
 # 2. Build Go Mihomo c-shared library (libclash.so, 16KB page-aligned)
-export NDK="$ANDROID_HOME/ndk/28.0.12433566"
+export NDK="$ANDROID_HOME/ndk/30.0.16248370"
 mkdir -p android/app/src/main/jniLibs/arm64-v8a
 (
   cd core-go

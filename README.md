@@ -117,7 +117,7 @@ Clash Macaron Android **不包含任何分析 SDK、广告库或遥测上报**�
 - **Rust** `stable`（安装 `aarch64-linux-android` 与 `x86_64-linux-android` target）+ [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk)
 - **Go** `1.23+`
 - **JDK** `17` & **Gradle** `8.11.1`
-- **Android SDK**（API 35）& **Android NDK** `28.0.12433566`
+- **Android SDK**（API 35）& **Android NDK** `30.0.16248370`
 - **Python 3**（构建字体需 `fonttools`，运行模拟器走查需 `Pillow`）
 
 ### 编译步骤（以 `arm64-v8a` 为例）
@@ -128,7 +128,7 @@ cd rust && cargo test --workspace && cd ..
 python3 scripts/subset_font.py --verify-coverage
 
 # 2. 编译 Go Mihomo c-shared 核心 (libclash.so, 16KB ELF 对齐)
-export NDK="$ANDROID_HOME/ndk/28.0.12433566"
+export NDK="$ANDROID_HOME/ndk/30.0.16248370"
 mkdir -p android/app/src/main/jniLibs/arm64-v8a
 (
   cd core-go

@@ -455,9 +455,15 @@ def capture_screenshot(adb: AdbClient, out_path: Path) -> Image.Image:
     return img
 
 
+def _image_pixels(img: Image.Image) -> list[tuple[int, int, int]]:
+    if hasattr(img, "get_flattened_data"):
+        return list(img.get_flattened_data())
+    return list(img.getdata())
+
+
 def assert_non_black(img: Image.Image, label: str) -> None:
     small = img.resize((270, 540), Image.Resampling.BILINEAR)
-    pixels = list(small.getdata())
+    pixels = _image_pixels(small)
     non_black = sum(1 for (r, g, b) in pixels if max(r, g, b) > 18)
     ratio = non_black / max(1, len(pixels))
     gray_std = ImageStat.Stat(small.convert("L")).stddev[0]
@@ -478,7 +484,7 @@ def assert_palette_pixels(
 ) -> None:
     small = img.resize((270, 540), Image.Resampling.BILINEAR)
     tr, tg, tb = target_rgb
-    pixels = list(small.getdata())
+    pixels = _image_pixels(small)
     matched = sum(
         1
         for (r, g, b) in pixels
@@ -505,7 +511,7 @@ def assert_visual_diff(
     sa = img_a.resize((270, 540), Image.Resampling.BILINEAR)
     sb = img_b.resize((270, 540), Image.Resampling.BILINEAR)
     diff = ImageChops.difference(sa, sb)
-    pixels = list(diff.getdata())
+    pixels = _image_pixels(diff)
     changed = sum(1 for (r, g, b) in pixels if max(r, g, b) > 12)
     ratio = changed / max(1, len(pixels))
     log(f"  diff[{label_a} vs {label_b}]: {ratio:.3%} (min={min_diff_ratio:.1%})")
@@ -669,7 +675,10 @@ def verify_proxy_loopback(adb: AdbClient, server: LocalTestServer) -> None:
     deadline = time.monotonic() + 12.0
     while time.monotonic() < deadline:
         try:
-            req = urllib.request.Request(target_url, headers={"Host": "ping.example.test"})
+            # Keep default Host header matching `127.0.0.1:<port>`: Mihomo's
+            # `removeExtraHTTPHostPort` sets `req.URL.Host = req.Host`, so overriding
+            # Host with an unresolvable domain would divert dialing away from loopback.
+            req = urllib.request.Request(target_url)
             with opener.open(req, timeout=4.0) as resp:
                 status = resp.status
                 body = resp.read().decode("utf-8", errors="replace").strip()
@@ -765,6 +774,31 @@ def _line_references_our_app(line: str, our_pids: set[int]) -> bool:
     return False
 
 
+def _is_aosp_vpndialogs_appops_noise(
+    lines: list[str],
+    parsed: list[tuple[int | None, int | None, str]],
+    idx: int,
+    our_pids: set[int],
+) -> bool:
+    """Ignore known AOSP 14 framework bug where system_server AppOps logs a
+    SecurityException while com.android.vpndialogs checks Vpn.isVpnPreConsented."""
+    line_pid, line_tid, tag = parsed[idx]
+    if line_pid is None or line_pid in our_pids or tag != "AppOps":
+        return False
+    if f'Specified package "{PACKAGE_NAME}" under uid ' not in lines[idx]:
+        return False
+    end = min(len(lines), idx + 25)
+    for j in range(idx + 1, end):
+        cand_pid, cand_tid, cand_tag = parsed[j]
+        if cand_pid == line_pid and cand_tid == line_tid and cand_tag == "AppOps":
+            if (
+                "com.android.server.connectivity.Vpn.isVpnPreConsented" in lines[j]
+                or "com.android.server.VpnManagerService.prepareVpn" in lines[j]
+            ):
+                return True
+    return False
+
+
 def dump_and_check_logcat(
     adb: AdbClient,
     out_dir: Path,
@@ -821,6 +855,13 @@ def dump_and_check_logcat(
                 hits.append(f"L{idx + 1} [{matched_pat}]: {line}")
             else:
                 ignored_external += 1
+            continue
+
+        # Known benign AOSP 14 system_server AppOps noise triggered inside VpnDialogs.
+        if matched_pat == "SecurityException" and _is_aosp_vpndialogs_appops_noise(
+            lines, parsed, idx, our_pids
+        ):
+            ignored_external += 1
             continue
 
         # Direct ownership: emitted by our UI/:vpn PID or explicitly names our package/libs/tags.

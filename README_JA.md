@@ -117,7 +117,7 @@ Clash Macaron Android には **解析 SDK・広告・外部テレメトリ送信
 - **Rust** `stable`（`aarch64-linux-android` / `x86_64-linux-android` ターゲット追加済み）+ [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk)
 - **Go** `1.23+`
 - **JDK** `17` &amp; **Gradle** `8.11.1`
-- **Android SDK**（API 35）&amp; **Android NDK** `28.0.12433566`
+- **Android SDK**（API 35）&amp; **Android NDK** `30.0.16248370`
 - **Python 3**（フォント生成：`fonttools`、エミュレータ検証：`Pillow`）
 
 ### ビルドコマンド（`arm64-v8a` 例）
@@ -128,7 +128,7 @@ Clash Macaron Android には **解析 SDK・広告・外部テレメトリ送信
 python3 scripts/subset_font.py --verify-coverage
 
 # 2. Go Mihomo c-shared コアをビルド (libclash.so, 16KB ELF)
-export NDK="$ANDROID_HOME/ndk/28.0.12433566"
+export NDK="$ANDROID_HOME/ndk/30.0.16248370"
 mkdir -p android/app/src/main/jniLibs/arm64-v8a
 (
   cd core-go

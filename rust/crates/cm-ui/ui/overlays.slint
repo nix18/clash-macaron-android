@@ -44,9 +44,12 @@ export component PerAppOverlay inherits Rectangle {
                     color: Theme.text-primary;
                     vertical-alignment: center;
                 }
-                MacaronBadge {
-                    text: "" + root.selected-count;
-                    hue: 0;
+                VerticalLayout {
+                    alignment: center;
+                    MacaronBadge {
+                        text: "" + root.selected-count;
+                        hue: 0;
+                    }
                 }
             }
 
