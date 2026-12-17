@@ -111,6 +111,12 @@ for so in "${SO_FILES[@]}"; do
         echo "FAIL: $rel_path has non-16KB PT_LOAD Align: ${bad_aligns[*]}" >&2
         FAILED=1
     fi
+
+    undef_ndk_cpp="$("$READELF_BIN" --dyn-syms -W "$so" | awk '$7 == "UND" && $8 ~ /^_ZNSt6__ndk1/ { print $8 }' | head -n 5)"
+    if [[ -n "$undef_ndk_cpp" ]]; then
+        echo "FAIL: $rel_path has unresolved NDK libc++ symbols: $(echo "$undef_ndk_cpp" | tr '\n' ' ')" >&2
+        FAILED=1
+    fi
 done
 
 if [[ $FAILED -ne 0 ]]; then

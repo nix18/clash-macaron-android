@@ -16,7 +16,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  ANDROID_NDK_VERSION: "28.0.12433566"
+  ANDROID_NDK_VERSION: "30.0.16248370"
 
 jobs:
   verify-host:
@@ -40,6 +40,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target
+          prefix-key: v2-ndk30
 
       - name: Formatting, Clippy & Workspace Tests
         working-directory: rust
@@ -119,6 +120,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust -> target
+          prefix-key: v2-ndk30
 
       - name: Install cargo-ndk
         uses: taiki-e/install-action@v2
