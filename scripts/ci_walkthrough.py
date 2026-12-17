@@ -236,8 +236,51 @@ def preflight_unlock(adb: AdbClient) -> None:
     adb.shell("input", "keyevent", "82", check=False)
     adb.shell("wm", "dismiss-keyguard", check=False)
     adb.shell("settings", "put", "global", "stay_on_while_plugged_in", "3", check=False)
+    adb.shell("settings", "put", "global", "hide_error_dialogs", "1", check=False)
+    adb.shell("settings", "put", "secure", "anr_show_background", "0", check=False)
+    adb.shell("am", "broadcast", "-a", "android.intent.action.CLOSE_SYSTEM_DIALOGS", check=False)
     adb.shell("logcat", "-c", check=False)
     log("Pre-flight screen unlock & logcat clear complete")
+
+
+def dismiss_system_anr_dialogs(adb: AdbClient) -> None:
+    """Dismiss any cold-boot AOSP launcher/system ANR dialog that might obscure the app."""
+    bounds_re = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+    for _ in range(3):
+        adb.shell("uiautomator", "dump", WINDOW_DUMP_REMOTE_PATH, check=False, timeout=15.0)
+        raw = adb.exec_out_bytes("cat", WINDOW_DUMP_REMOTE_PATH, check=False, timeout=10.0)
+        xml_text = raw.decode("utf-8", errors="replace").strip()
+        if not xml_text or "<hierarchy" not in xml_text:
+            return
+        try:
+            root = ET.fromstring(xml_text)
+        except ET.ParseError:
+            return
+        target: tuple[int, int, int, int] | None = None
+        target_label = ""
+        for node in root.iter("node"):
+            pkg = (node.attrib.get("package") or "").lower()
+            res_id = (node.attrib.get("resource-id") or "").lower()
+            text = (node.attrib.get("text") or "").strip().lower()
+            if pkg == PACKAGE_NAME.lower():
+                continue
+            if res_id in {"android:id/aerr_close", "android:id/aerr_wait"} or text in {
+                "close app",
+                "wait",
+            }:
+                m = bounds_re.fullmatch(node.attrib.get("bounds") or "")
+                if m:
+                    target = tuple(int(g) for g in m.groups())  # type: ignore[assignment]
+                    target_label = text or res_id
+                    if res_id == "android:id/aerr_close" or text == "close app":
+                        break
+        if target is None:
+            return
+        cx = (target[0] + target[2]) // 2
+        cy = (target[1] + target[3]) // 2
+        log(f"Dismissing unrelated AOSP system dialog button '{target_label}' at ({cx}, {cy})")
+        adb.shell("input", "tap", str(cx), str(cy), check=False)
+        time.sleep(0.8)
 
 
 def dump_geometry(adb: AdbClient) -> dict[str, Any] | None:
@@ -844,6 +887,7 @@ def run_walkthrough(apk_path: Path, out_dir: Path, serial: str | None, max_pss_m
 
         log(f"Launching {MAIN_ACTIVITY} ...")
         adb.shell("am", "start", "-W", "-n", MAIN_ACTIVITY, timeout=30.0)
+        dismiss_system_anr_dialogs(adb)
 
         # Wait for first rendered Slint frame via debug read-only geometry probe
         geo_home = wait_for_geometry(
