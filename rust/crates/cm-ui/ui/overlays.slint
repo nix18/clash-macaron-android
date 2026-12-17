@@ -32,6 +32,8 @@ export component PerAppOverlay inherits Rectangle {
 
         // Top Bar
         HorizontalLayout {
+            height: Theme.tap-min;
+            vertical-stretch: 0;
             spacing: 10px;
             alignment: space-between;
 
@@ -82,6 +84,8 @@ export component PerAppOverlay inherits Rectangle {
         }
 
         HorizontalLayout {
+            height: Theme.tap-min;
+            vertical-stretch: 0;
             spacing: 8px;
             alignment: space-between;
 
@@ -219,6 +223,8 @@ export component DiagnosticsOverlay inherits Rectangle {
 
         // Top Bar
         HorizontalLayout {
+            height: Theme.tap-min;
+            vertical-stretch: 0;
             alignment: space-between;
 
             Text {
@@ -303,6 +309,8 @@ export component DiagnosticsOverlay inherits Rectangle {
             spacing: 8px;
 
             HorizontalLayout {
+                height: Theme.tap-min;
+                vertical-stretch: 0;
                 alignment: end;
                 MacaronButton {
                     text: I18n.btn-close-all;
@@ -406,6 +414,8 @@ export component DiagnosticsOverlay inherits Rectangle {
             spacing: 8px;
 
             HorizontalLayout {
+                height: Theme.tap-min;
+                vertical-stretch: 0;
                 spacing: 6px;
                 MacaronChip {
                     text: I18n.filter-all;

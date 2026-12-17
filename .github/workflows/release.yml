@@ -181,17 +181,36 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build -p cm-android --release
 
-      - name: Decode optional Android release keystore
+      - name: Configure Android release signing keystore (secret or ephemeral fallback)
         id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
             echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.keystore"
             echo "KEYSTORE_FILE=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_ENV"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
+            echo "KEYSTORE_PASSWORD=${SECRET_STORE_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=${SECRET_KEY_ALIAS}" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${SECRET_KEY_PASS}" >> "$GITHUB_ENV"
+            echo "signed=secret" >> "$GITHUB_OUTPUT"
           else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
+            EPHEMERAL_PASS="clash-macaron-ci-signing-key"
+            keytool -genkeypair -v \
+              -keystore "${RUNNER_TEMP}/release.keystore" \
+              -storetype PKCS12 \
+              -storepass "${EPHEMERAL_PASS}" \
+              -keypass "${EPHEMERAL_PASS}" \
+              -alias clashmacaron \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Clash Macaron Android, OU=CI Release, O=nix18, C=US"
+            echo "KEYSTORE_FILE=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=${EPHEMERAL_PASS}" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=clashmacaron" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=${EPHEMERAL_PASS}" >> "$GITHUB_ENV"
+            echo "signed=ephemeral" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Setup Gradle 8.11.1
@@ -201,33 +220,23 @@ jobs:
 
       - name: Assemble release APKs (arm64-v8a & x86_64)
         working-directory: android
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p ../release-dist
           TAG="${{ steps.meta.outputs.tag }}"
           VNAME="${{ steps.meta.outputs.version_name }}"
           VCODE="${{ steps.meta.outputs.version_code }}"
 
-          pick_apk() {
-            if [[ -f app/build/outputs/apk/release/app-release.apk ]]; then
-              echo "app/build/outputs/apk/release/app-release.apk"
-            else
-              echo "app/build/outputs/apk/release/app-release-unsigned.apk"
-            fi
-          }
-
           gradle assembleRelease -PabiFilter=arm64-v8a -PversionName="${VNAME}" -PversionCode="${VCODE}" --no-daemon
-          cp "$(pick_apk)" "../release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
 
           gradle assembleRelease -PabiFilter=x86_64 -PversionName="${VNAME}" -PversionCode="${VCODE}" --no-daemon
-          cp "$(pick_apk)" "../release-dist/clash-macaron-android-${TAG}-x86_64.apk"
+          cp app/build/outputs/apk/release/app-release.apk "../release-dist/clash-macaron-android-${TAG}-x86_64.apk"
 
-      - name: Verify 16KB ELF alignment on ALL release APKs
+      - name: Verify APK signatures & 16KB ELF alignment on ALL release APKs
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
+          "${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose "release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
+          "${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose "release-dist/clash-macaron-android-${TAG}-x86_64.apk"
           bash scripts/verify_elf_16kb.sh "release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
           bash scripts/verify_elf_16kb.sh "release-dist/clash-macaron-android-${TAG}-x86_64.apk"
 
