@@ -26,7 +26,7 @@ jobs:
       - name: Install system packages (fonttools & build helpers)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-fonttools pkg-config clang libclang-dev
+          sudo apt-get install -y --no-install-recommends python3-fonttools pkg-config clang libclang-dev libfontconfig1-dev libfreetype6-dev
 
       - name: Setup Rust toolchain & Android targets
         uses: dtolnay/rust-toolchain@stable
