@@ -1,0 +1,527 @@
+// Tab 3: Settings — Per-App Proxy, VPN & Network, Appearance & Language, Diagnostics & About
+
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+import { MacaronCard, MacaronBadge, MacaronButton, MacaronSwitch, MacaronLineEdit } from "components.slint";
+import { MacaronMascot, IconApps, IconActivity, IconSettings } from "icons.slint";
+
+export component TabSettings inherits Rectangle {
+    in property <int> per-app-mode: 0; // 0=All, 1=Allowlist, 2=Disallowlist
+    in property <int> per-app-selected-count: 0;
+    in property <int> installed-app-count: 0;
+
+    in property <bool> bypass-lan: true;
+    in property <bool> ipv6: false;
+    in property <bool> auto-connect-on-boot: false;
+    in property <bool> allow-lan: false;
+    in-out property <string> mixed-port-text: "7890";
+
+    in property <int> theme-mode: 0; // 0=System, 1=Light, 2=Dark
+    in property <string> language-code: "zh-CN";
+    in property <bool> reduce-animations: false;
+
+    in property <int> active-connection-count: 0;
+    in property <int> log-count: 0;
+    in property <string> core-version: "";
+
+    callback set-per-app-mode(int);
+    callback open-per-app-picker();
+    callback set-bypass-lan(bool);
+    callback set-ipv6(bool);
+    callback set-auto-connect-on-boot(bool);
+    callback set-allow-lan(bool);
+    callback set-mixed-port(string);
+    callback set-theme-mode(int);
+    callback set-language(string);
+    callback set-reduce-animations(bool);
+    callback open-diagnostics();
+
+    background: transparent;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: settings-col.preferred-height;
+
+        settings-col := VerticalLayout {
+            width: parent.width;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            padding-bottom: 24px;
+            spacing: 14px;
+
+            // 1. Per-App Proxy Card
+            MacaronCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            IconApps {
+                                size: 16px;
+                                color: Theme.lavender-fg;
+                            }
+                            Text {
+                                text: I18n.per-app-title;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        MacaronBadge {
+                            text: "" + root.per-app-selected-count + " / " + root.installed-app-count;
+                            hue: 4;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.per-app-mode == 0 ? Theme.mint-bg : Theme.bg-bar;
+                            border-color: root.per-app-mode == 0 ? Theme.mint-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-per-app-all";
+                            accessible-action-default => { root.set-per-app-mode(0); }
+                            TouchArea { clicked => { root.set-per-app-mode(0); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.per-app-all;
+                                font-size: 12px;
+                                font-weight: root.per-app-mode == 0 ? 700 : 500;
+                                color: root.per-app-mode == 0 ? Theme.mint-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.per-app-mode == 1 ? Theme.sky-bg : Theme.bg-bar;
+                            border-color: root.per-app-mode == 1 ? Theme.sky-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-per-app-allow";
+                            accessible-action-default => { root.set-per-app-mode(1); }
+                            TouchArea { clicked => { root.set-per-app-mode(1); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.per-app-allow;
+                                font-size: 12px;
+                                font-weight: root.per-app-mode == 1 ? 700 : 500;
+                                color: root.per-app-mode == 1 ? Theme.sky-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.per-app-mode == 2 ? Theme.peach-bg : Theme.bg-bar;
+                            border-color: root.per-app-mode == 2 ? Theme.peach-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-per-app-disallow";
+                            accessible-action-default => { root.set-per-app-mode(2); }
+                            TouchArea { clicked => { root.set-per-app-mode(2); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.per-app-disallow;
+                                font-size: 12px;
+                                font-weight: root.per-app-mode == 2 ? 700 : 500;
+                                color: root.per-app-mode == 2 ? Theme.peach-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    MacaronButton {
+                        text: I18n.btn-manage-apps;
+                        style: 1;
+                        acc-label: "btn-open-per-app-picker";
+                        clicked => { root.open-per-app-picker(); }
+                    }
+                }
+            }
+
+            // 2. VPN & Network Card
+            MacaronCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 6px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        IconSettings {
+                            size: 16px;
+                            color: Theme.sky-fg;
+                        }
+                        Text {
+                            text: I18n.vpn-network-title;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-bypass-lan;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.bypass-lan;
+                            acc-label: "switch-bypass-lan";
+                            toggled(v) => { root.set-bypass-lan(v); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-ipv6;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.ipv6;
+                            acc-label: "switch-ipv6";
+                            toggled(v) => { root.set-ipv6(v); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-boot-autostart;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.auto-connect-on-boot;
+                            acc-label: "switch-boot-autostart";
+                            toggled(v) => { root.set-auto-connect-on-boot(v); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-allow-lan;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.allow-lan;
+                            acc-label: "switch-allow-lan";
+                            toggled(v) => { root.set-allow-lan(v); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+                        padding-top: 4px;
+
+                        Text {
+                            text: I18n.opt-mixed-port;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+
+                        MacaronLineEdit {
+                            horizontal-stretch: 1;
+                            text <=> root.mixed-port-text;
+                            placeholder-text: "7890";
+                            show-clear: false;
+                            acc-label: "input-mixed-port";
+                            accepted(v) => { root.set-mixed-port(v); }
+                        }
+
+                        MacaronButton {
+                            text: I18n.btn-apply;
+                            style: 2;
+                            acc-label: "btn-apply-mixed-port";
+                            clicked => { root.set-mixed-port(root.mixed-port-text); }
+                        }
+                    }
+                }
+            }
+
+            // 3. Appearance & Language Card
+            MacaronCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    Text {
+                        text: I18n.appearance-title;
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                    }
+
+                    // Theme 3-way selector
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.theme-mode == 0 ? Theme.lavender-bg : Theme.bg-bar;
+                            border-color: root.theme-mode == 0 ? Theme.lavender-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-theme-system";
+                            accessible-action-default => { root.set-theme-mode(0); }
+                            TouchArea { clicked => { root.set-theme-mode(0); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.theme-system;
+                                font-size: 12px;
+                                font-weight: root.theme-mode == 0 ? 700 : 500;
+                                color: root.theme-mode == 0 ? Theme.lavender-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.theme-mode == 1 ? Theme.peach-bg : Theme.bg-bar;
+                            border-color: root.theme-mode == 1 ? Theme.peach-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-theme-light";
+                            accessible-action-default => { root.set-theme-mode(1); }
+                            TouchArea { clicked => { root.set-theme-mode(1); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.theme-light;
+                                font-size: 12px;
+                                font-weight: root.theme-mode == 1 ? 700 : 500;
+                                color: root.theme-mode == 1 ? Theme.peach-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.theme-mode == 2 ? Theme.sky-bg : Theme.bg-bar;
+                            border-color: root.theme-mode == 2 ? Theme.sky-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-theme-dark";
+                            accessible-action-default => { root.set-theme-mode(2); }
+                            TouchArea { clicked => { root.set-theme-mode(2); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.theme-dark;
+                                font-size: 12px;
+                                font-weight: root.theme-mode == 2 ? 700 : 500;
+                                color: root.theme-mode == 2 ? Theme.sky-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Language 3-way selector
+                    HorizontalLayout {
+                        spacing: 6px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.language-code == "zh-CN" ? Theme.mint-bg : Theme.bg-bar;
+                            border-color: root.language-code == "zh-CN" ? Theme.mint-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-lang-zh";
+                            accessible-action-default => { root.set-language("zh-CN"); }
+                            TouchArea { clicked => { root.set-language("zh-CN"); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: "简体中文";
+                                font-size: 12px;
+                                font-weight: root.language-code == "zh-CN" ? 700 : 500;
+                                color: root.language-code == "zh-CN" ? Theme.mint-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.language-code == "en" ? Theme.mint-bg : Theme.bg-bar;
+                            border-color: root.language-code == "en" ? Theme.mint-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-lang-en";
+                            accessible-action-default => { root.set-language("en"); }
+                            TouchArea { clicked => { root.set-language("en"); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: "English";
+                                font-size: 12px;
+                                font-weight: root.language-code == "en" ? 700 : 500;
+                                color: root.language-code == "en" ? Theme.mint-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-chip;
+                            border-width: 1.5px;
+                            background: root.language-code == "ja" ? Theme.mint-bg : Theme.bg-bar;
+                            border-color: root.language-code == "ja" ? Theme.mint-border : Theme.border-subtle;
+                            accessible-role: button;
+                            accessible-label: "btn-lang-ja";
+                            accessible-action-default => { root.set-language("ja"); }
+                            TouchArea { clicked => { root.set-language("ja"); } }
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: "日本語";
+                                font-size: 12px;
+                                font-weight: root.language-code == "ja" ? 700 : 500;
+                                color: root.language-code == "ja" ? Theme.mint-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-reduce-anim;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.reduce-animations;
+                            acc-label: "switch-reduce-animations";
+                            toggled(v) => { root.set-reduce-animations(v); }
+                        }
+                    }
+                }
+            }
+
+            // 4. Diagnostics & About Card
+            MacaronCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    Text {
+                        text: I18n.diagnostics-about-title;
+                        font-size: 13.5px;
+                        font-weight: 700;
+                        color: Theme.text-primary;
+                    }
+
+                    MacaronButton {
+                        text: I18n.btn-open-diagnostics + " (" + root.active-connection-count + " / " + root.log-count + ")";
+                        style: 1;
+                        acc-label: "btn-open-diagnostics";
+                        clicked => { root.open-diagnostics(); }
+                        IconActivity {
+                            size: 16px;
+                            color: Theme.lavender-fg;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border-subtle;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 12px;
+                        alignment: start;
+
+                        MacaronMascot {
+                            size: 46px;
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 3px;
+
+                            Text {
+                                text: "Clash Macaron Android v0.1.0";
+                                font-size: 14px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                            }
+
+                            Text {
+                                text: I18n.label-core-version + ": " + (root.core-version != "" ? root.core-version : "Mihomo Ready");
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                            }
+                        }
+                    }
+
+                    Text {
+                        text: I18n.label-licenses;
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

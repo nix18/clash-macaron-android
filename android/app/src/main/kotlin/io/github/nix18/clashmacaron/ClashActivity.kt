@@ -1,0 +1,564 @@
+package io.github.nix18.clashmacaron
+
+import android.Manifest
+import android.app.NativeActivity
+import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.provider.OpenableColumns
+import android.util.Log
+import android.view.WindowManager
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import io.github.nix18.clashmacaron.vpn.VpnIpc
+import io.github.nix18.clashmacaron.vpn.VpnState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
+
+class ClashActivity : NativeActivity() {
+    companion object {
+        private const val TAG = "ClashActivity"
+        private const val REQ_VPN_CONSENT = 4001
+        private const val REQ_PICK_YAML = 4002
+        private const val REQ_POST_NOTIFICATIONS = 4003
+        private const val MAX_YAML_BYTES = 4 * 1024 * 1024 // 4 MiB
+        private const val CLIPBOARD_TIMEOUT_MS = 1500L
+        private const val COLOR_SYSTEM_BAR_LIGHT = 0xFFF7F3EC.toInt()
+        private const val COLOR_SYSTEM_BAR_DARK = 0xFF1F1C22.toInt()
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    @Volatile
+    private var pendingStartState: VpnState? = null
+    @Volatile
+    private var lastDarkMode: Boolean = false
+    private var vpnStateReceiverRegistered = false
+
+    private val vpnStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != VpnIpc.ACTION_VPN_STATE) return
+            val running = intent.getBooleanExtra(VpnIpc.EXTRA_RUNNING, false)
+            val statusMessage = intent.getStringExtra(VpnIpc.EXTRA_STATUS_MESSAGE).orEmpty()
+            val socketPath = intent.getStringExtra(VpnIpc.EXTRA_SOCKET_PATH).orEmpty()
+            val secret = intent.getStringExtra(VpnIpc.EXTRA_SECRET).orEmpty()
+            safeNativeCall {
+                NativeBridge.nativeOnVpnStateChanged(running, statusMessage, socketPath, secret)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        lastDarkMode = isSystemDarkMode()
+        applySystemBarAppearance(lastDarkMode)
+
+        registerVpnStateReceiver()
+        requestNotificationPermissionIfNeeded()
+        syncVpnStateToNative()
+        handleDeepLinkIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        safeNativeCall { NativeBridge.nativeOnLifecyclePause(false) }
+        syncVpnStateToNative()
+    }
+
+    override fun onPause() {
+        safeNativeCall { NativeBridge.nativeOnLifecyclePause(true) }
+        super.onPause()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dark = (newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        if (dark != lastDarkMode) {
+            lastDarkMode = dark
+            safeNativeCall { NativeBridge.nativeOnSystemThemeChanged(dark) }
+        }
+    }
+
+    override fun onDestroy() {
+        val finishing = isFinishing
+        if (vpnStateReceiverRegistered) {
+            try {
+                unregisterReceiver(vpnStateReceiver)
+            } catch (_: Throwable) {
+            }
+            vpnStateReceiverRegistered = false
+        }
+        ioScope.cancel()
+        super.onDestroy()
+        if (finishing) {
+            // ClashVpnService runs in android:process=":vpn", so terminating the UI
+            // process on true Activity finish keeps the VPN tunnel alive while ensuring
+            // the next launch initializes a fresh Slint AndroidPlatform without a stale
+            // android_main / AndroidApp handle.
+            Process.killProcess(Process.myPid())
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        when (requestCode) {
+            REQ_VPN_CONSENT -> {
+                val pending = pendingStartState
+                pendingStartState = null
+                if (resultCode == RESULT_OK && pending != null) {
+                    launchVpnService(pending)
+                } else {
+                    safeNativeCall {
+                        NativeBridge.nativeOnVpnStateChanged(
+                            false,
+                            "VPN permission denied",
+                            pending?.socketPath.orEmpty(),
+                            pending?.secret.orEmpty(),
+                        )
+                    }
+                }
+            }
+            REQ_PICK_YAML -> {
+                val uri = if (resultCode == RESULT_OK) data?.data else null
+                if (uri != null) {
+                    importYamlFromUriAsync(uri)
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // JNI-callable methods invoked by Rust (cm-android / clash_macaron)
+    // -------------------------------------------------------------------------
+
+    fun getNoBackupDirPath(): String {
+        val dir = noBackupFilesDir
+        if (!dir.exists()) {
+            dir.mkdirs()
+        }
+        return dir.absolutePath
+    }
+
+    fun isSystemDarkMode(): Boolean =
+        (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+
+    fun getSystemLocaleTag(): String {
+        val locale = resources.configuration.locales.get(0) ?: Locale.getDefault()
+        return locale.toLanguageTag()
+    }
+
+    fun requestStartVpn(
+        configPath: String,
+        socketPath: String,
+        secret: String,
+        perAppMode: String,
+        perAppPackagesCsv: String,
+        ipv6: Boolean,
+        bypassLan: Boolean,
+        mixedPort: Int,
+    ): Boolean {
+        val existing = VpnIpc.readState(this)
+        val requested = VpnState(
+            running = existing.running,
+            pid = existing.pid,
+            statusMessage = existing.statusMessage,
+            configPath = configPath.ifBlank { VpnIpc.defaultConfigPath(this) },
+            socketPath = socketPath.ifBlank { VpnIpc.defaultSocketPath(this) },
+            secret = secret,
+            perAppMode = perAppMode.ifBlank { "all" },
+            perAppPackagesCsv = perAppPackagesCsv,
+            ipv6 = ipv6,
+            bypassLan = bypassLan,
+            mixedPort = mixedPort,
+        )
+        VpnIpc.writeState(this, requested)
+
+        val prepareIntent = VpnService.prepare(this)
+        if (prepareIntent != null) {
+            pendingStartState = requested
+            runOnUiThread {
+                try {
+                    @Suppress("DEPRECATION")
+                    startActivityForResult(prepareIntent, REQ_VPN_CONSENT)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed to launch VPN consent dialog", t)
+                    pendingStartState = null
+                    safeNativeCall {
+                        NativeBridge.nativeOnVpnStateChanged(
+                            false,
+                            t.message ?: "VPN consent error",
+                            requested.socketPath,
+                            requested.secret,
+                        )
+                    }
+                }
+            }
+            return false
+        }
+
+        launchVpnService(requested)
+        return true
+    }
+
+    fun requestStopVpn() {
+        val state = VpnIpc.readState(this)
+        if (!VpnIpc.isVpnProcessAlive(this, state.pid)) {
+            val stopped = state.copy(
+                running = false,
+                pid = 0,
+                statusMessage = getString(R.string.vpn_status_stopped),
+            )
+            VpnIpc.writeState(this, stopped)
+            safeNativeCall {
+                NativeBridge.nativeOnVpnStateChanged(
+                    false,
+                    stopped.statusMessage,
+                    stopped.socketPath,
+                    stopped.secret,
+                )
+            }
+            return
+        }
+        try {
+            startService(VpnIpc.buildStopIntent(this))
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to send stop intent to ClashVpnService", t)
+        }
+    }
+
+    fun queryVpnRunning(): Boolean = VpnIpc.queryLiveRunning(this)
+
+    fun readClipboardText(): String {
+        val result = AtomicReference("")
+        runOnMainSync {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = cm?.primaryClip
+                if (clip != null && clip.itemCount > 0) {
+                    val text = clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
+                    result.set(text)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "readClipboardText failed", t)
+            }
+        }
+        return result.get()
+    }
+
+    fun writeClipboardText(text: String): Boolean {
+        val ok = AtomicBoolean(false)
+        runOnMainSync {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                if (cm != null) {
+                    cm.setPrimaryClip(ClipData.newPlainText("clash-macaron", text))
+                    ok.set(true)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "writeClipboardText failed", t)
+            }
+        }
+        return ok.get()
+    }
+
+    fun openYamlFilePicker() {
+        runOnUiThread {
+            val pickerIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf(
+                        "application/x-yaml",
+                        "text/yaml",
+                        "text/x-yaml",
+                        "text/plain",
+                        "application/octet-stream",
+                    ),
+                )
+            }
+            try {
+                @Suppress("DEPRECATION")
+                startActivityForResult(pickerIntent, REQ_PICK_YAML)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to open SAF YAML picker", t)
+            }
+        }
+    }
+
+    fun loadInstalledAppsAsync() {
+        ioScope.launch {
+            try {
+                val pm = packageManager
+                val apps = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getInstalledApplications(0)
+                }
+
+                data class AppEntry(val packageName: String, val label: String, val isSystem: Boolean)
+
+                val entries = apps
+                    .map { info ->
+                        val pkg = info.packageName
+                        val label = try {
+                            pm.getApplicationLabel(info)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                        } catch (_: Throwable) {
+                            pkg
+                        }
+                        val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                        AppEntry(pkg, label, isSystem)
+                    }
+                    .sortedWith(compareBy<AppEntry> { it.isSystem }.thenBy { it.label.lowercase(Locale.ROOT) })
+
+                val jsonArray = JSONArray()
+                for (entry in entries) {
+                    jsonArray.put(
+                        JSONObject().apply {
+                            put("packageName", entry.packageName)
+                            put("label", entry.label)
+                            put("isSystem", entry.isSystem)
+                        }
+                    )
+                }
+
+                safeNativeCall {
+                    NativeBridge.nativeOnInstalledAppsLoaded(jsonArray.toString())
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "loadInstalledAppsAsync failed", t)
+                safeNativeCall { NativeBridge.nativeOnInstalledAppsLoaded("[]") }
+            }
+        }
+    }
+
+    fun setBootAutoStartEnabled(enabled: Boolean) {
+        try {
+            val component = ComponentName(this, BootReceiver::class.java)
+            val newState = if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            }
+            packageManager.setComponentEnabledSetting(
+                component,
+                newState,
+                PackageManager.DONT_KILL_APP,
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "setBootAutoStartEnabled($enabled) failed", t)
+        }
+    }
+
+    fun moveAppToBack() {
+        runOnUiThread {
+            moveTaskToBack(true)
+        }
+    }
+
+    fun applyThemeSystemBars(isDark: Boolean) {
+        runOnUiThread {
+            applySystemBarAppearance(isDark)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal helpers
+    // -------------------------------------------------------------------------
+
+    private fun launchVpnService(state: VpnState) {
+        try {
+            ContextCompat.startForegroundService(this, VpnIpc.buildStartIntent(this, state))
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to start ClashVpnService", t)
+            safeNativeCall {
+                NativeBridge.nativeOnVpnStateChanged(
+                    false,
+                    t.message ?: "Failed to start VPN service",
+                    state.socketPath,
+                    state.secret,
+                )
+            }
+        }
+    }
+
+    private fun registerVpnStateReceiver() {
+        val filter = IntentFilter(VpnIpc.ACTION_VPN_STATE)
+        ContextCompat.registerReceiver(
+            this,
+            vpnStateReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        vpnStateReceiverRegistered = true
+    }
+
+    private fun syncVpnStateToNative() {
+        val state = VpnIpc.readState(this)
+        val liveRunning = state.running && VpnIpc.isVpnProcessAlive(this, state.pid)
+        val msg = if (liveRunning) state.statusMessage else getString(R.string.vpn_status_stopped)
+        safeNativeCall {
+            NativeBridge.nativeOnVpnStateChanged(liveRunning, msg, state.socketPath, state.secret)
+        }
+    }
+
+    private fun handleDeepLinkIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val data = intent.data ?: return
+        val scheme = data.scheme?.lowercase(Locale.ROOT) ?: return
+        if (scheme == "clash" || scheme == "mihomo") {
+            val url = data.toString()
+            if (url.isNotBlank()) {
+                safeNativeCall { NativeBridge.nativeOnDeepLink(url) }
+            }
+        }
+    }
+
+    private fun importYamlFromUriAsync(uri: Uri) {
+        ioScope.launch {
+            try {
+                val displayName = resolveDocumentDisplayName(uri) ?: "imported.yaml"
+                val content = readBoundedUtf8(uri, MAX_YAML_BYTES)
+                if (content != null) {
+                    safeNativeCall { NativeBridge.nativeOnYamlImported(displayName, content) }
+                } else {
+                    Log.w(TAG, "Imported YAML exceeded 4 MiB limit or could not be read: $uri")
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to import YAML from $uri", t)
+            }
+        }
+    }
+
+    private fun resolveDocumentDisplayName(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun readBoundedUtf8(uri: Uri, maxBytes: Int): String? {
+        contentResolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    return null
+                }
+                out.write(buf, 0, read)
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+        return null
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                REQ_POST_NOTIFICATIONS,
+            )
+        }
+    }
+
+    private fun applySystemBarAppearance(isDark: Boolean) {
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+                @Suppress("DEPRECATION")
+                run {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+                    val barColor = if (isDark) COLOR_SYSTEM_BAR_DARK else COLOR_SYSTEM_BAR_LIGHT
+                    window.statusBarColor = barColor
+                    window.navigationBarColor = barColor
+                }
+            }
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !isDark
+            controller.isAppearanceLightNavigationBars = !isDark
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun runOnMainSync(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+            return
+        }
+        val latch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                block()
+            } finally {
+                latch.countDown()
+            }
+        }
+        try {
+            latch.await(CLIPBOARD_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+    }
+
+    private inline fun safeNativeCall(block: () -> Unit) {
+        try {
+            block()
+        } catch (e: UnsatisfiedLinkError) {
+            Log.w(TAG, "Native library not ready for callback", e)
+        }
+    }
+}

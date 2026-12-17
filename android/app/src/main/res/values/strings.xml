@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Clash Macaron Android</string>
+    <string name="vpn_channel_name">VPN Service</string>
+    <string name="vpn_channel_desc">Persistent notification while Clash Macaron Android VPN is active</string>
+    <string name="vpn_status_connecting">Connecting…</string>
+    <string name="vpn_status_connected">Connected</string>
+    <string name="vpn_status_stopped">Disconnected</string>
+    <string name="vpn_action_stop">Stop</string>
+</resources>

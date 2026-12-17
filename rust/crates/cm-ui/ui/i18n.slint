@@ -1,0 +1,352 @@
+// Trilingual UI localization (Simplified Chinese / English / Japanese)
+
+export global I18n {
+    in-out property <string> lang: "zh-CN";
+
+    out property <string> lang-short:
+        lang == "en" ? "EN" :
+        lang == "ja" ? "日本語" :
+        "中文";
+
+    // Bottom navigation tabs
+    out property <string> tab-home:
+        lang == "en" ? "Home" :
+        lang == "ja" ? "ホーム" :
+        "首页";
+    out property <string> tab-proxies:
+        lang == "en" ? "Proxies" :
+        lang == "ja" ? "プロキシ" :
+        "代理";
+    out property <string> tab-profiles:
+        lang == "en" ? "Profiles" :
+        lang == "ja" ? "設定・ルール" :
+        "配置";
+    out property <string> tab-settings:
+        lang == "en" ? "Settings" :
+        lang == "ja" ? "システム" :
+        "设置";
+
+    // Home Tab
+    out property <string> no-profile:
+        lang == "en" ? "No Profile" :
+        lang == "ja" ? "プロファイル未選択" :
+        "未导入配置";
+    out property <string> vpn-stopped:
+        lang == "en" ? "Disconnected" :
+        lang == "ja" ? "未接続" :
+        "未连接";
+    out property <string> vpn-connecting:
+        lang == "en" ? "Connecting..." :
+        lang == "ja" ? "接続中..." :
+        "正在连接...";
+    out property <string> vpn-running:
+        lang == "en" ? "VPN Protected" :
+        lang == "ja" ? "VPN 保護中" :
+        "VPN 已连接";
+    out property <string> vpn-error:
+        lang == "en" ? "Connection Error" :
+        lang == "ja" ? "接続エラー" :
+        "连接异常";
+    out property <string> tap-to-connect:
+        lang == "en" ? "Tap to start Mihomo VPN tunnel" :
+        lang == "ja" ? "タップして Mihomo VPN を開始" :
+        "轻触一键开启 Mihomo 代理隧道";
+    out property <string> tap-to-disconnect:
+        lang == "en" ? "Tap to stop VPN tunnel" :
+        lang == "ja" ? "タップして VPN を停止" :
+        "轻触断开代理连接";
+    out property <string> outbound-mode-title:
+        lang == "en" ? "Outbound Mode" :
+        lang == "ja" ? "ルーティングモード" :
+        "出站模式";
+    out property <string> mode-rule:
+        lang == "en" ? "Rule" :
+        lang == "ja" ? "ルール" :
+        "规则";
+    out property <string> mode-global:
+        lang == "en" ? "Global" :
+        lang == "ja" ? "グローバル" :
+        "全局";
+    out property <string> mode-direct:
+        lang == "en" ? "Direct" :
+        lang == "ja" ? "ダイレクト" :
+        "直连";
+    out property <string> live-telemetry-title:
+        lang == "en" ? "Live Traffic & Core" :
+        lang == "ja" ? "リアルタイム通信・コア" :
+        "实时速率与内核";
+    out property <string> label-download:
+        lang == "en" ? "Download" :
+        lang == "ja" ? "下り" :
+        "下载";
+    out property <string> label-upload:
+        lang == "en" ? "Upload" :
+        lang == "ja" ? "上り" :
+        "上传";
+    out property <string> label-core-ram:
+        lang == "en" ? "Core RAM" :
+        lang == "ja" ? "コアメモリ" :
+        "内核内存";
+    out property <string> label-connections:
+        lang == "en" ? "Connections" :
+        lang == "ja" ? "接続数" :
+        "活跃连接";
+    out property <string> label-inspect:
+        lang == "en" ? "Inspect" :
+        lang == "ja" ? "詳細" :
+        "查看";
+    out property <string> active-outbound-title:
+        lang == "en" ? "Active Outbound" :
+        lang == "ja" ? "現在の出口ノード" :
+        "当前主出口";
+    out property <string> auto-best:
+        lang == "en" ? "Auto-Best" :
+        lang == "ja" ? "最速自動" :
+        "自动选优";
+    out property <string> no-outbound-yet:
+        lang == "en" ? "Import a profile to inspect proxy groups" :
+        lang == "ja" ? "プロファイルを追加するとノードが表示されます" :
+        "导入配置后即可查看并切换代理节点";
+
+    // Proxies Tab
+    out property <string> proxy-search-placeholder:
+        lang == "en" ? "Search nodes (hk, jp, 香港, 日本...)" :
+        lang == "ja" ? "ノード検索 (hk, jp, 香港, 日本...)" :
+        "搜索节点（支持 hk / 香港 / jp / 日本）";
+    out property <string> sort-default:
+        lang == "en" ? "Sort: Default" :
+        lang == "ja" ? "並替: 既定" :
+        "排序：默认";
+    out property <string> sort-delay:
+        lang == "en" ? "Sort: Delay" :
+        lang == "ja" ? "並替: 遅延" :
+        "排序：延迟";
+    out property <string> sort-name:
+        lang == "en" ? "Sort: Name" :
+        lang == "ja" ? "並替: 名前" :
+        "排序：名称";
+    out property <string> hide-offline:
+        lang == "en" ? "Hide Offline" :
+        lang == "ja" ? "応答なし除外" :
+        "隐藏超时";
+    out property <string> test-group:
+        lang == "en" ? "Test" :
+        lang == "ja" ? "計測" :
+        "测速";
+    out property <string> proxies-empty:
+        lang == "en" ? "No matching proxy groups or nodes." :
+        lang == "ja" ? "一致するプロキシグループまたはノードがありません。" :
+        "暂无匹配的代理分组或节点。";
+
+    // Profiles & Rules Tab
+    out property <string> seg-profiles:
+        lang == "en" ? "Profiles" :
+        lang == "ja" ? "プロファイル" :
+        "订阅配置";
+    out property <string> seg-rules:
+        lang == "en" ? "Rules & Route" :
+        lang == "ja" ? "ルール・経路診断" :
+        "规则与路由预览";
+    out property <string> import-card-title:
+        lang == "en" ? "Import Subscription or YAML" :
+        lang == "ja" ? "サブスクリプション / YAML インポート" :
+        "导入订阅链接或本地配置";
+    out property <string> url-placeholder:
+        lang == "en" ? "https://example.com/sub.yaml" :
+        lang == "ja" ? "https://example.com/sub.yaml" :
+        "粘贴订阅链接 https://...";
+    out property <string> profile-name-placeholder:
+        lang == "en" ? "Optional profile name" :
+        lang == "ja" ? "プロファイル名（任意）" :
+        "自定义配置名称（可选）";
+    out property <string> btn-paste:
+        lang == "en" ? "Paste" :
+        lang == "ja" ? "貼付" :
+        "粘贴";
+    out property <string> btn-import-url:
+        lang == "en" ? "Import URL" :
+        lang == "ja" ? "URL取込" :
+        "导入链接";
+    out property <string> btn-local-yaml:
+        lang == "en" ? "Local YAML" :
+        lang == "ja" ? "YAML選択" :
+        "本地 YAML";
+    out property <string> btn-activate:
+        lang == "en" ? "Use" :
+        lang == "ja" ? "有効化" :
+        "启用";
+    out property <string> label-active:
+        lang == "en" ? "Active" :
+        lang == "ja" ? "使用中" :
+        "当前使用";
+    out property <string> btn-refresh:
+        lang == "en" ? "Update" :
+        lang == "ja" ? "更新" :
+        "更新";
+    out property <string> btn-delete:
+        lang == "en" ? "Delete" :
+        lang == "ja" ? "削除" :
+        "删除";
+    out property <string> profiles-empty:
+        lang == "en" ? "No profiles yet. Paste a subscription URL or pick a local YAML file." :
+        lang == "ja" ? "プロファイルがありません。URL を貼り付けるか YAML ファイルを選択してください。" :
+        "还没有配置，粘贴订阅链接或选择本地 YAML 文件即可开始。";
+
+    // Route Preview & Rules
+    out property <string> route-preview-title:
+        lang == "en" ? "Route Preview" :
+        lang == "ja" ? "ルートプレビュー" :
+        "路由命中预览";
+    out property <string> route-host-placeholder:
+        lang == "en" ? "Host or IP (e.g. www.google.com)" :
+        lang == "ja" ? "ホストまたは IP (例: www.google.com)" :
+        "域名或 IP（如 www.google.com）";
+    out property <string> route-port-placeholder:
+        lang == "en" ? "Port" :
+        lang == "ja" ? "ポート" :
+        "端口";
+    out property <string> btn-test-route:
+        lang == "en" ? "Test Route" :
+        lang == "ja" ? "経路テスト" :
+        "测试路由";
+    out property <string> label-matched-rule:
+        lang == "en" ? "Matched Rule" :
+        lang == "ja" ? "一致ルール" :
+        "命中规则";
+    out property <string> label-final-exit:
+        lang == "en" ? "Final Exit" :
+        lang == "ja" ? "最終出口" :
+        "最终出口";
+    out property <string> rule-search-placeholder:
+        lang == "en" ? "Filter rules (domain, geoip, proxy...)" :
+        lang == "ja" ? "ルール検索 (ドメイン, GEOIP, 出口...)" :
+        "搜索规则（域名、类型、目标出口...）";
+    out property <string> rules-empty:
+        lang == "en" ? "No rules match the current filter." :
+        lang == "ja" ? "条件に一致するルールがありません。" :
+        "暂无匹配的路由规则。";
+
+    // Settings Tab
+    out property <string> per-app-title:
+        lang == "en" ? "Per-App Proxy" :
+        lang == "ja" ? "アプリ別プロキシ" :
+        "分应用代理";
+    out property <string> per-app-all:
+        lang == "en" ? "All Apps" :
+        lang == "ja" ? "すべて" :
+        "全部应用";
+    out property <string> per-app-allow:
+        lang == "en" ? "Allowlist" :
+        lang == "ja" ? "許可のみ" :
+        "仅代理选中";
+    out property <string> per-app-disallow:
+        lang == "en" ? "Disallowlist" :
+        lang == "ja" ? "除外指定" :
+        "绕过选中";
+    out property <string> btn-manage-apps:
+        lang == "en" ? "Choose Installed Apps" :
+        lang == "ja" ? "アプリを選択" :
+        "选择已安装应用";
+    out property <string> vpn-network-title:
+        lang == "en" ? "VPN & Network" :
+        lang == "ja" ? "VPN とネットワーク" :
+        "VPN 与网络设置";
+    out property <string> opt-bypass-lan:
+        lang == "en" ? "Bypass LAN Subnets" :
+        lang == "ja" ? "LAN サブネットをバイパス" :
+        "绕过局域网地址";
+    out property <string> opt-ipv6:
+        lang == "en" ? "Enable IPv6" :
+        lang == "ja" ? "IPv6 を有効化" :
+        "启用 IPv6";
+    out property <string> opt-boot-autostart:
+        lang == "en" ? "Auto-Connect on Boot" :
+        lang == "ja" ? "端末起動時に自動接続" :
+        "开机自动连接";
+    out property <string> opt-allow-lan:
+        lang == "en" ? "Allow LAN Inbound" :
+        lang == "ja" ? "LAN からの接続を許可" :
+        "允许局域网共享";
+    out property <string> opt-mixed-port:
+        lang == "en" ? "Mixed Port" :
+        lang == "ja" ? "混合ポート" :
+        "混合端口";
+    out property <string> btn-apply:
+        lang == "en" ? "Apply" :
+        lang == "ja" ? "適用" :
+        "应用";
+    out property <string> appearance-title:
+        lang == "en" ? "Appearance & Language" :
+        lang == "ja" ? "外観と言語" :
+        "外观与语言";
+    out property <string> theme-system:
+        lang == "en" ? "System" :
+        lang == "ja" ? "システム" :
+        "跟随系统";
+    out property <string> theme-light:
+        lang == "en" ? "Vanilla Oat" :
+        lang == "ja" ? "ライト" :
+        "香草浅色";
+    out property <string> theme-dark:
+        lang == "en" ? "Midnight Cocoa" :
+        lang == "ja" ? "ダーク" :
+        "可可深色";
+    out property <string> opt-reduce-anim:
+        lang == "en" ? "Reduce Animations" :
+        lang == "ja" ? "アニメーション軽減" :
+        "减弱动画效果";
+    out property <string> diagnostics-about-title:
+        lang == "en" ? "Diagnostics & About" :
+        lang == "ja" ? "診断・アプリ情報" :
+        "诊断与关于";
+    out property <string> btn-open-diagnostics:
+        lang == "en" ? "Connections & Logs Inspector" :
+        lang == "ja" ? "接続・ログ インスペクタ" :
+        "查看实时连接与日志";
+    out property <string> label-core-version:
+        lang == "en" ? "Mihomo Core" :
+        lang == "ja" ? "Mihomo コア" :
+        "Mihomo 内核";
+    out property <string> label-licenses:
+        lang == "en" ? "Open-Source Licenses: GPL-3.0-or-later · Slint · Mihomo · SIL-OFL" :
+        lang == "ja" ? "オープンソースライセンス: GPL-3.0-or-later · Slint · Mihomo · SIL-OFL" :
+        "开源许可：GPL-3.0-or-later · Slint · Mihomo · SIL-OFL";
+
+    // Overlays
+    out property <string> app-search-placeholder:
+        lang == "en" ? "Search installed apps or package..." :
+        lang == "ja" ? "アプリ名・パッケージ名で検索..." :
+        "搜索应用名称或包名...";
+    out property <string> show-system-apps:
+        lang == "en" ? "Show System" :
+        lang == "ja" ? "システム表示" :
+        "显示系统应用";
+    out property <string> apps-empty:
+        lang == "en" ? "No apps loaded yet. Tap Reload to scan installed packages." :
+        lang == "ja" ? "アプリ一覧が空です。再読み込みしてください。" :
+        "尚未加载应用列表，点击刷新以扫描已安装应用。";
+    out property <string> seg-connections:
+        lang == "en" ? "Connections" :
+        lang == "ja" ? "接続" :
+        "活跃连接";
+    out property <string> seg-logs:
+        lang == "en" ? "Logs" :
+        lang == "ja" ? "ログ" :
+        "内核日志";
+    out property <string> btn-close-all:
+        lang == "en" ? "Close All" :
+        lang == "ja" ? "すべて切断" :
+        "全部断开";
+    out property <string> connections-empty:
+        lang == "en" ? "No active connections recorded." :
+        lang == "ja" ? "アクティブな接続はありません。" :
+        "当前暂无活跃连接。";
+    out property <string> logs-empty:
+        lang == "en" ? "No kernel log entries yet." :
+        lang == "ja" ? "ログはまだありません。" :
+        "暂无内核日志记录。";
+    out property <string> filter-all:
+        lang == "en" ? "All" :
+        lang == "ja" ? "すべて" :
+        "全部";
+}

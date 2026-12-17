@@ -1,0 +1,697 @@
+// Clash Macaron Android — Root Slint 1.19 Mobile Window
+
+import "../assets/fonts/MacaronSansCJK.ttf";
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+import {
+    ElementRect, ProxyRowItem, ProfileRowItem, RuleRowItem, RouteHopItem,
+    InstalledAppRowItem, ConnectionRowItem, LogRowItem
+} from "models.slint";
+import { MacaronMascot, IconHome, IconGlobe, IconDocument, IconSettings, IconTheme } from "icons.slint";
+import { MacaronBadge, NoticeBannerView } from "components.slint";
+import { TabHome } from "tab_home.slint";
+import { TabProxies } from "tab_proxies.slint";
+import { TabProfiles } from "tab_profiles.slint";
+import { TabSettings } from "tab_settings.slint";
+import { PerAppOverlay, DiagnosticsOverlay } from "overlays.slint";
+
+export { Theme, I18n }
+export {
+    ElementRect, ProxyRowItem, ProfileRowItem, RuleRowItem, RouteHopItem,
+    InstalledAppRowItem, ConnectionRowItem, LogRowItem
+}
+
+export component MainWindow inherits Window {
+    title: "Clash Macaron Android";
+    default-font-family: "Macaron Sans CJK";
+    background: Theme.bg-canvas;
+    preferred-width: 390px;
+    preferred-height: 844px;
+
+    forward-focus: root-focus;
+
+    // Navigation & Overlay State
+    in-out property <int> active-tab: 0; // 0=Home, 1=Proxies, 2=Profiles, 3=Settings
+    in-out property <int> profiles-sub-tab: 0;
+    in-out property <bool> per-app-overlay-open: false;
+    in-out property <bool> diagnostics-overlay-open: false;
+
+    // Dismissible Notice Banner State (0 Hz idle when notice-visible == false!)
+    in-out property <bool> notice-visible: false;
+    in-out property <int> notice-tone: 0;
+    in-out property <string> notice-text: "";
+    in-out property <int> notice-total-ms: 6000;
+    in-out property <int> notice-elapsed-ms: 0;
+
+    // Home / Core Snapshot State
+    in-out property <int> vpn-state: 0;
+    in-out property <string> vpn-state-label: "stopped";
+    in-out property <string> vpn-error-text: "";
+    in-out property <string> uptime-text: "00:00:00";
+    in-out property <string> active-profile-name: "";
+    in-out property <string> core-version: "";
+    in-out property <int> outbound-mode: 0;
+    in-out property <string> down-speed-text: "0 B/s";
+    in-out property <string> up-speed-text: "0 B/s";
+    in-out property <string> core-ram-text: "0 B";
+    in-out property <int> active-connection-count: 0;
+    in-out property <string> primary-group-name: "";
+    in-out property <string> primary-exit-name: "";
+    in-out property <string> primary-exit-region: "";
+    in-out property <string> primary-exit-delay-text: "--";
+    in-out property <int> primary-exit-delay-tier: 3;
+
+    // Proxies State
+    in-out property <string> proxy-search-query: "";
+    in-out property <int> proxy-sort-mode: 0;
+    in-out property <bool> proxy-hide-offline: false;
+    in-out property <int> total-group-count: 0;
+    in-out property <[ProxyRowItem]> proxy-rows: [];
+
+    // Profiles & Rules State
+    in-out property <string> import-url-text: "";
+    in-out property <string> import-name-text: "";
+    in-out property <int> total-profile-count: 0;
+    in-out property <[ProfileRowItem]> profiles: [];
+    in-out property <string> route-host: "www.google.com";
+    in-out property <string> route-port: "443";
+    in-out property <bool> route-is-udp: false;
+    in-out property <bool> route-preview-has-result: false;
+    in-out property <string> route-matched-badge: "";
+    in-out property <string> route-final-exit: "";
+    in-out property <[RouteHopItem]> route-hops: [];
+    in-out property <string> rule-search-query: "";
+    in-out property <int> total-rule-count: 0;
+    in-out property <[RuleRowItem]> rules: [];
+
+    // Settings & Overlays State
+    in-out property <int> per-app-mode: 0;
+    in-out property <int> per-app-selected-count: 0;
+    in-out property <int> installed-app-count: 0;
+    in-out property <string> app-search-query: "";
+    in-out property <bool> app-show-system: false;
+    in-out property <[InstalledAppRowItem]> installed-apps: [];
+
+    in-out property <bool> bypass-lan: true;
+    in-out property <bool> ipv6: false;
+    in-out property <bool> auto-connect-on-boot: false;
+    in-out property <bool> allow-lan: false;
+    in-out property <string> mixed-port-text: "7890";
+    in-out property <int> theme-mode: 0;
+
+    in-out property <int> log-filter: 0;
+    in-out property <int> total-log-count: 0;
+    in-out property <[ConnectionRowItem]> connections: [];
+    in-out property <[LogRowItem]> logs: [];
+
+    // Callbacks wired in cm-ui Rust bridge
+    callback back-pressed();
+    callback toggle-quick-theme();
+    callback cycle-language();
+    callback dismiss-notice();
+    callback toggle-vpn();
+    callback select-mode(int);
+    callback auto-select-best(string);
+    callback proxy-search-changed(string);
+    callback cycle-proxy-sort();
+    callback toggle-proxy-hide-offline();
+    callback toggle-group-expand(string);
+    callback test-group-delay(string);
+    callback select-proxy(string, string);
+    callback test-node-delay(string, string);
+    callback paste-clipboard-url();
+    callback import-url-clicked(string, string);
+    callback open-local-yaml();
+    callback activate-profile(string);
+    callback refresh-profile(string);
+    callback delete-profile(string);
+    callback evaluate-route-preview(string, string, bool);
+    callback rule-search-changed(string);
+    callback toggle-rule-disabled(int, bool);
+    callback set-per-app-mode(int);
+    callback open-per-app-picker();
+    callback app-search-changed(string);
+    callback toggle-app-show-system();
+    callback reload-installed-apps();
+    callback toggle-app-package(string);
+    callback set-bypass-lan(bool);
+    callback set-ipv6(bool);
+    callback set-auto-connect-on-boot(bool);
+    callback set-allow-lan(bool);
+    callback set-mixed-port(string);
+    callback set-theme-mode(int);
+    callback set-language(string);
+    callback set-reduce-animations(bool);
+    callback close-connection(string);
+    callback close-all-connections();
+    callback set-log-filter(int);
+
+    // Safe area + IME virtual keyboard geometry
+    property <length> kb-bottom-inset:
+        root.virtual-keyboard-size.height > 0px
+            ? max(0px, root.height - root.virtual-keyboard-position.y)
+            : 0px;
+    property <length> effective-bottom-inset: max(root.safe-area-insets.bottom, root.kb-bottom-inset);
+    property <bool> overlay-active: root.per-app-overlay-open || root.diagnostics-overlay-open;
+
+    // Read-only Live Geometry Probe exports (logical px; multiplied by scale_factor in Rust)
+    out property <float> logical-width: root.width / 1px;
+    out property <float> logical-height: root.height / 1px;
+    out property <float> safe-top: root.safe-area-insets.top / 1px;
+    out property <float> safe-bottom: root.safe-area-insets.bottom / 1px;
+    out property <float> safe-left: root.safe-area-insets.left / 1px;
+    out property <float> safe-right: root.safe-area-insets.right / 1px;
+
+    out property <ElementRect> geo-tab-home: {
+        x: tab-home.absolute-position.x / 1px,
+        y: tab-home.absolute-position.y / 1px,
+        width: tab-home.width / 1px,
+        height: tab-home.height / 1px,
+        visible: !root.overlay-active,
+    };
+    out property <ElementRect> geo-tab-proxies: {
+        x: tab-proxies.absolute-position.x / 1px,
+        y: tab-proxies.absolute-position.y / 1px,
+        width: tab-proxies.width / 1px,
+        height: tab-proxies.height / 1px,
+        visible: !root.overlay-active,
+    };
+    out property <ElementRect> geo-tab-profiles: {
+        x: tab-profiles.absolute-position.x / 1px,
+        y: tab-profiles.absolute-position.y / 1px,
+        width: tab-profiles.width / 1px,
+        height: tab-profiles.height / 1px,
+        visible: !root.overlay-active,
+    };
+    out property <ElementRect> geo-tab-settings: {
+        x: tab-settings.absolute-position.x / 1px,
+        y: tab-settings.absolute-position.y / 1px,
+        width: tab-settings.width / 1px,
+        height: tab-settings.height / 1px,
+        visible: !root.overlay-active,
+    };
+    out property <ElementRect> geo-btn-connect: home-tab-view.geo-btn-connect;
+    out property <ElementRect> geo-btn-mode-rule: home-tab-view.geo-btn-mode-rule;
+    out property <ElementRect> geo-btn-mode-global: home-tab-view.geo-btn-mode-global;
+    out property <ElementRect> geo-btn-mode-direct: home-tab-view.geo-btn-mode-direct;
+    out property <ElementRect> geo-btn-theme-toggle: {
+        x: btn-theme-toggle.absolute-position.x / 1px,
+        y: btn-theme-toggle.absolute-position.y / 1px,
+        width: btn-theme-toggle.width / 1px,
+        height: btn-theme-toggle.height / 1px,
+        visible: !root.overlay-active,
+    };
+    out property <ElementRect> geo-btn-lang-cycle: {
+        x: btn-lang-cycle.absolute-position.x / 1px,
+        y: btn-lang-cycle.absolute-position.y / 1px,
+        width: btn-lang-cycle.width / 1px,
+        height: btn-lang-cycle.height / 1px,
+        visible: !root.overlay-active,
+    };
+    out property <ElementRect> geo-btn-dismiss-notice: notice-view.geo-btn-dismiss;
+
+    // Single bounded notice auto-dismiss timer — strictly 0 Hz when notice-visible == false
+    notice-timer := Timer {
+        interval: 100ms;
+        running: root.notice-visible && root.notice-total-ms > 0;
+        triggered => {
+            root.notice-elapsed-ms += 100;
+            if (root.notice-elapsed-ms >= root.notice-total-ms) {
+                root.notice-visible = false;
+                root.dismiss-notice();
+            }
+        }
+    }
+
+    // Root FocusScope captures Android Key.Back globally
+    root-focus := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Back) {
+                root.back-pressed();
+                return accept;
+            }
+            reject
+        }
+
+        // Edge-to-Edge Safe Area Shell (explicit x/y breaks Window<->Layout binding cycle)
+        VerticalLayout {
+            x: 0px;
+            y: 0px;
+            width: 100%;
+            height: 100%;
+            padding-top: root.safe-area-insets.top;
+            padding-bottom: root.effective-bottom-inset;
+            padding-left: root.safe-area-insets.left;
+            padding-right: root.safe-area-insets.right;
+            spacing: 0px;
+
+            // Top Patisserie Brand Bar
+            Rectangle {
+                height: 60px;
+                background: Theme.bg-bar;
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 12px;
+                    spacing: 10px;
+                    alignment: stretch;
+
+                    MacaronMascot {
+                        size: 38px;
+                        y: (parent.height - self.height) / 2;
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            text: "Clash Macaron Android";
+                            font-size: 15px;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+                            Text {
+                                text: root.active-profile-name != "" ? root.active-profile-name : I18n.no-profile;
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // Compact Theme Toggle (>= 44x44)
+                    btn-theme-toggle := Rectangle {
+                        width: Theme.tap-min;
+                        height: Theme.tap-min;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: Theme.bg-card;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        opacity: theme-ta.pressed ? 0.82 : 1.0;
+
+                        accessible-role: button;
+                        accessible-label: "btn-theme-toggle";
+                        accessible-action-default => { root.toggle-quick-theme(); }
+
+                        theme-ta := TouchArea {
+                            clicked => { root.toggle-quick-theme(); }
+                        }
+
+                        IconTheme {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 19px;
+                            is-dark: Theme.is-dark;
+                            color: Theme.is-dark ? Theme.peach-fg : Theme.lavender-fg;
+                        }
+                    }
+
+                    // Language Cycle Pill (中文 / EN / 日本語, >= 44px height)
+                    btn-lang-cycle := Rectangle {
+                        min-width: 52px;
+                        height: Theme.tap-min;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 12px;
+                        background: Theme.accent-primary-soft;
+                        border-width: 1px;
+                        border-color: Theme.lavender-border;
+                        opacity: lang-ta.pressed ? 0.82 : 1.0;
+
+                        accessible-role: button;
+                        accessible-label: "btn-lang-cycle";
+                        accessible-action-default => { root.cycle-language(); }
+
+                        lang-ta := TouchArea {
+                            clicked => { root.cycle-language(); }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            alignment: center;
+                            Text {
+                                text: I18n.lang-short;
+                                font-size: 12px;
+                                font-weight: 700;
+                                color: Theme.lavender-fg;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                // Bottom subtle divider
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: 100%;
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+            }
+
+            // Dismissible Auto-Closing Notice Banner Slot
+            Rectangle {
+                height: root.notice-visible ? notice-pad.preferred-height : 0px;
+                clip: true;
+                background: transparent;
+
+                notice-pad := VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 16px;
+                    padding-top: root.notice-visible ? 8px : 0px;
+                    padding-bottom: 0px;
+
+                    notice-view := NoticeBannerView {
+                        notice-visible: root.notice-visible;
+                        tone: root.notice-tone;
+                        message: root.notice-text;
+                        remaining-ratio: root.notice-total-ms > 0
+                            ? 1.0 - ((root.notice-elapsed-ms * 1.0) / (root.notice-total-ms * 1.0))
+                            : 0.0;
+                        dismiss-clicked => {
+                            root.notice-visible = false;
+                            root.dismiss-notice();
+                        }
+                    }
+                }
+            }
+
+            // Main Stacked Tab Body (tabs kept instantiated for instant switching & live geometry probe)
+            Rectangle {
+                vertical-stretch: 1;
+                background: transparent;
+                clip: true;
+
+                home-tab-view := TabHome {
+                    width: 100%;
+                    height: 100%;
+                    visible: root.active-tab == 0;
+                    is-visible: root.active-tab == 0 && !root.overlay-active;
+                    vpn-state: root.vpn-state;
+                    vpn-error-text: root.vpn-error-text;
+                    uptime-text: root.uptime-text;
+                    active-profile-name: root.active-profile-name;
+                    core-version: root.core-version;
+                    outbound-mode: root.outbound-mode;
+                    down-speed-text: root.down-speed-text;
+                    up-speed-text: root.up-speed-text;
+                    core-ram-text: root.core-ram-text;
+                    active-connection-count: root.active-connection-count;
+                    primary-group-name: root.primary-group-name;
+                    primary-exit-name: root.primary-exit-name;
+                    primary-exit-region: root.primary-exit-region;
+                    primary-exit-delay-text: root.primary-exit-delay-text;
+                    primary-exit-delay-tier: root.primary-exit-delay-tier;
+                    toggle-vpn => { root.toggle-vpn(); }
+                    select-mode(m) => { root.select-mode(m); }
+                    open-diagnostics => { root.diagnostics-overlay-open = true; }
+                    auto-select-best(g) => { root.auto-select-best(g); }
+                    open-proxies-tab => { root.active-tab = 1; }
+                }
+
+                proxies-tab-view := TabProxies {
+                    width: 100%;
+                    height: 100%;
+                    visible: root.active-tab == 1;
+                    search-query <=> root.proxy-search-query;
+                    sort-mode: root.proxy-sort-mode;
+                    hide-offline: root.proxy-hide-offline;
+                    rows: root.proxy-rows;
+                    search-changed(q) => { root.proxy-search-changed(q); }
+                    cycle-sort => { root.cycle-proxy-sort(); }
+                    toggle-hide-offline => { root.toggle-proxy-hide-offline(); }
+                    toggle-group-expand(g) => { root.toggle-group-expand(g); }
+                    test-group-delay(g) => { root.test-group-delay(g); }
+                    select-proxy(g, n) => { root.select-proxy(g, n); }
+                    test-node-delay(g, n) => { root.test-node-delay(g, n); }
+                }
+
+                profiles-tab-view := TabProfiles {
+                    width: 100%;
+                    height: 100%;
+                    visible: root.active-tab == 2;
+                    sub-tab <=> root.profiles-sub-tab;
+                    import-url-text <=> root.import-url-text;
+                    import-name-text <=> root.import-name-text;
+                    profiles: root.profiles;
+                    route-host <=> root.route-host;
+                    route-port <=> root.route-port;
+                    route-is-udp <=> root.route-is-udp;
+                    route-preview-has-result: root.route-preview-has-result;
+                    route-matched-badge: root.route-matched-badge;
+                    route-final-exit: root.route-final-exit;
+                    route-hops: root.route-hops;
+                    rule-search-query <=> root.rule-search-query;
+                    total-rule-count: root.total-rule-count;
+                    rules: root.rules;
+                    paste-clipboard-url => { root.paste-clipboard-url(); }
+                    import-url-clicked(n, u) => { root.import-url-clicked(n, u); }
+                    open-local-yaml => { root.open-local-yaml(); }
+                    activate-profile(id) => { root.activate-profile(id); }
+                    refresh-profile(id) => { root.refresh-profile(id); }
+                    delete-profile(id) => { root.delete-profile(id); }
+                    evaluate-route-preview(h, p, u) => { root.evaluate-route-preview(h, p, u); }
+                    rule-search-changed(q) => { root.rule-search-changed(q); }
+                    toggle-rule-disabled(i, d) => { root.toggle-rule-disabled(i, d); }
+                }
+
+                settings-tab-view := TabSettings {
+                    width: 100%;
+                    height: 100%;
+                    visible: root.active-tab == 3;
+                    per-app-mode: root.per-app-mode;
+                    per-app-selected-count: root.per-app-selected-count;
+                    installed-app-count: root.installed-app-count;
+                    bypass-lan: root.bypass-lan;
+                    ipv6: root.ipv6;
+                    auto-connect-on-boot: root.auto-connect-on-boot;
+                    allow-lan: root.allow-lan;
+                    mixed-port-text <=> root.mixed-port-text;
+                    theme-mode: root.theme-mode;
+                    language-code: I18n.lang;
+                    reduce-animations: Theme.reduce-animations;
+                    active-connection-count: root.active-connection-count;
+                    log-count: root.total-log-count;
+                    core-version: root.core-version;
+                    set-per-app-mode(m) => { root.set-per-app-mode(m); }
+                    open-per-app-picker => {
+                        root.per-app-overlay-open = true;
+                        root.open-per-app-picker();
+                    }
+                    set-bypass-lan(v) => { root.set-bypass-lan(v); }
+                    set-ipv6(v) => { root.set-ipv6(v); }
+                    set-auto-connect-on-boot(v) => { root.set-auto-connect-on-boot(v); }
+                    set-allow-lan(v) => { root.set-allow-lan(v); }
+                    set-mixed-port(v) => { root.set-mixed-port(v); }
+                    set-theme-mode(m) => { root.set-theme-mode(m); }
+                    set-language(l) => { root.set-language(l); }
+                    set-reduce-animations(v) => { root.set-reduce-animations(v); }
+                    open-diagnostics => { root.diagnostics-overlay-open = true; }
+                }
+            }
+
+            // 4-Tab Thumb-Friendly Bottom Navigation Bar (48px+ tall touch targets)
+            Rectangle {
+                height: 60px;
+                background: Theme.bg-bar;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: 100%;
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 4px;
+
+                    tab-home := Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: 48px;
+                        border-radius: 12px;
+                        background: root.active-tab == 0 ? Theme.accent-primary-soft : transparent;
+
+                        accessible-role: tab;
+                        accessible-label: "tab-home";
+                        accessible-action-default => { root.active-tab = 0; }
+
+                        TouchArea { clicked => { root.active-tab = 0; } }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                alignment: center;
+                                IconHome {
+                                    size: 20px;
+                                    color: root.active-tab == 0 ? Theme.lavender-fg : Theme.text-muted;
+                                }
+                            }
+                            Text {
+                                text: I18n.tab-home;
+                                font-size: 11px;
+                                font-weight: root.active-tab == 0 ? 700 : 500;
+                                color: root.active-tab == 0 ? Theme.lavender-fg : Theme.text-muted;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    tab-proxies := Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: 48px;
+                        border-radius: 12px;
+                        background: root.active-tab == 1 ? Theme.accent-primary-soft : transparent;
+
+                        accessible-role: tab;
+                        accessible-label: "tab-proxies";
+                        accessible-action-default => { root.active-tab = 1; }
+
+                        TouchArea { clicked => { root.active-tab = 1; } }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                alignment: center;
+                                IconGlobe {
+                                    size: 20px;
+                                    color: root.active-tab == 1 ? Theme.lavender-fg : Theme.text-muted;
+                                }
+                            }
+                            Text {
+                                text: I18n.tab-proxies;
+                                font-size: 11px;
+                                font-weight: root.active-tab == 1 ? 700 : 500;
+                                color: root.active-tab == 1 ? Theme.lavender-fg : Theme.text-muted;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    tab-profiles := Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: 48px;
+                        border-radius: 12px;
+                        background: root.active-tab == 2 ? Theme.accent-primary-soft : transparent;
+
+                        accessible-role: tab;
+                        accessible-label: "tab-profiles";
+                        accessible-action-default => { root.active-tab = 2; }
+
+                        TouchArea { clicked => { root.active-tab = 2; } }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                alignment: center;
+                                IconDocument {
+                                    size: 20px;
+                                    color: root.active-tab == 2 ? Theme.lavender-fg : Theme.text-muted;
+                                }
+                            }
+                            Text {
+                                text: I18n.tab-profiles;
+                                font-size: 11px;
+                                font-weight: root.active-tab == 2 ? 700 : 500;
+                                color: root.active-tab == 2 ? Theme.lavender-fg : Theme.text-muted;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+
+                    tab-settings := Rectangle {
+                        horizontal-stretch: 1;
+                        min-height: 48px;
+                        border-radius: 12px;
+                        background: root.active-tab == 3 ? Theme.accent-primary-soft : transparent;
+
+                        accessible-role: tab;
+                        accessible-label: "tab-settings";
+                        accessible-action-default => { root.active-tab = 3; }
+
+                        TouchArea { clicked => { root.active-tab = 3; } }
+
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                alignment: center;
+                                IconSettings {
+                                    size: 20px;
+                                    color: root.active-tab == 3 ? Theme.lavender-fg : Theme.text-muted;
+                                }
+                            }
+                            Text {
+                                text: I18n.tab-settings;
+                                font-size: 11px;
+                                font-weight: root.active-tab == 3 ? 700 : 500;
+                                color: root.active-tab == 3 ? Theme.lavender-fg : Theme.text-muted;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full-Screen Safe-Area Overlays (Per-App Proxy Picker & Diagnostics Inspector)
+        if (root.per-app-overlay-open) : Rectangle {
+            x: root.safe-area-insets.left;
+            y: root.safe-area-insets.top;
+            width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+            height: root.height - root.safe-area-insets.top - root.effective-bottom-inset;
+            background: Theme.bg-canvas;
+
+            PerAppOverlay {
+                width: 100%;
+                height: 100%;
+                selected-count: root.per-app-selected-count;
+                search-query <=> root.app-search-query;
+                show-system: root.app-show-system;
+                apps: root.installed-apps;
+                close-clicked => { root.per-app-overlay-open = false; }
+                search-changed(q) => { root.app-search-changed(q); }
+                toggle-show-system => { root.toggle-app-show-system(); }
+                reload-apps => { root.reload-installed-apps(); }
+                toggle-app(pkg) => { root.toggle-app-package(pkg); }
+            }
+        }
+
+        if (root.diagnostics-overlay-open) : Rectangle {
+            x: root.safe-area-insets.left;
+            y: root.safe-area-insets.top;
+            width: root.width - root.safe-area-insets.left - root.safe-area-insets.right;
+            height: root.height - root.safe-area-insets.top - root.effective-bottom-inset;
+            background: Theme.bg-canvas;
+
+            DiagnosticsOverlay {
+                width: 100%;
+                height: 100%;
+                log-filter: root.log-filter;
+                connections: root.connections;
+                logs: root.logs;
+                close-clicked => { root.diagnostics-overlay-open = false; }
+                close-connection(id) => { root.close-connection(id); }
+                close-all-connections => { root.close-all-connections(); }
+                set-log-filter(f) => { root.set-log-filter(f); }
+            }
+        }
+    }
+}

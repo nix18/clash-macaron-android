@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.ClashMacaron" parent="android:Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@color/macaron_cream</item>
+        <item name="android:statusBarColor">@color/macaron_cream</item>
+        <item name="android:navigationBarColor">@color/macaron_cream</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.ClashMacaron.Translucent" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <color name="macaron_cream">#F7F3EC</color>
+    <color name="macaron_dark">#1F1C22</color>
+</resources>

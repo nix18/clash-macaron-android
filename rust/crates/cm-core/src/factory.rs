@@ -1,0 +1,650 @@
+use crate::dirs;
+use anyhow::{Context, Result};
+use cm_types::{
+    AppConfig, ControledMihomoConfig, ProfileConfig, ProxyGroupView, ProxyNodeView, RuleView,
+};
+use serde_yaml_ng::{Mapping, Value};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const FALLBACK_DEFAULT_NAMESERVERS: &[&str] = &["223.5.5.5", "119.29.29.29", "1.1.1.1"];
+const FALLBACK_DOH_NAMESERVERS: &[&str] = &[
+    "https://doh.pub/dns-query",
+    "https://dns.alidns.com/dns-query",
+    "https://1.1.1.1/dns-query",
+];
+
+fn ykey(s: &str) -> Value {
+    Value::String(s.to_string())
+}
+
+fn trim_angle_wrap(raw: &str) -> &str {
+    if raw.starts_with('<') && raw.ends_with('>') && raw.len() >= 2 {
+        &raw[1..raw.len() - 1]
+    } else {
+        raw
+    }
+}
+
+/// Deeply merges `patch` into `target`, supporting Clash Party override modifiers:
+/// `<key>` wrapper unwrapping, `key!` replacement, `+key` prepend, and `key+` append.
+pub fn deep_merge_yaml(target: &mut Value, patch: Value, is_override: bool) {
+    let Value::Mapping(patch_map) = patch else {
+        *target = patch;
+        return;
+    };
+
+    if !matches!(target, Value::Mapping(_)) {
+        *target = Value::Mapping(Mapping::new());
+    }
+    let Value::Mapping(target_map) = target else {
+        return;
+    };
+
+    for (raw_k, v) in patch_map {
+        let Some(key_str) = raw_k.as_str() else {
+            target_map.insert(raw_k, v);
+            continue;
+        };
+
+        match v {
+            Value::Mapping(sub_patch) => {
+                if let Some(stripped) = key_str.strip_suffix('!') {
+                    let clean_key = trim_angle_wrap(stripped);
+                    target_map.insert(ykey(clean_key), Value::Mapping(sub_patch));
+                } else {
+                    let clean_key = trim_angle_wrap(key_str);
+                    let entry = target_map
+                        .entry(ykey(clean_key))
+                        .or_insert_with(|| Value::Mapping(Mapping::new()));
+                    deep_merge_yaml(entry, Value::Mapping(sub_patch), is_override);
+                }
+            }
+            Value::Sequence(patch_seq) => {
+                if is_override && key_str.starts_with('+') && key_str.len() > 1 {
+                    let clean_key = trim_angle_wrap(&key_str[1..]);
+                    let mut combined = patch_seq;
+                    if let Some(Value::Sequence(existing)) = target_map.remove(clean_key) {
+                        combined.extend(existing);
+                    }
+                    target_map.insert(ykey(clean_key), Value::Sequence(combined));
+                } else if is_override && key_str.ends_with('+') && key_str.len() > 1 {
+                    let clean_key = trim_angle_wrap(&key_str[..key_str.len() - 1]);
+                    let mut combined = match target_map.remove(clean_key) {
+                        Some(Value::Sequence(existing)) => existing,
+                        _ => Vec::new(),
+                    };
+                    combined.extend(patch_seq);
+                    target_map.insert(ykey(clean_key), Value::Sequence(combined));
+                } else {
+                    let clean_key = trim_angle_wrap(key_str);
+                    target_map.insert(ykey(clean_key), Value::Sequence(patch_seq));
+                }
+            }
+            scalar => {
+                let clean_key = trim_angle_wrap(key_str);
+                target_map.insert(ykey(clean_key), scalar);
+            }
+        }
+    }
+}
+
+/// Minimal valid Mihomo skeleton when no profile has been imported yet.
+pub fn build_skeleton_profile() -> Value {
+    let mut root = Mapping::new();
+    root.insert(ykey("proxies"), Value::Sequence(Vec::new()));
+
+    let mut proxy_group = Mapping::new();
+    proxy_group.insert(ykey("name"), ykey("PROXY"));
+    proxy_group.insert(ykey("type"), ykey("select"));
+    proxy_group.insert(
+        ykey("proxies"),
+        Value::Sequence(vec![ykey("DIRECT"), ykey("REJECT")]),
+    );
+
+    root.insert(
+        ykey("proxy-groups"),
+        Value::Sequence(vec![Value::Mapping(proxy_group)]),
+    );
+    root.insert(ykey("rules"), Value::Sequence(vec![ykey("MATCH,DIRECT")]));
+    Value::Mapping(root)
+}
+
+fn parse_profile_yaml(raw: &str, label: &str) -> Result<Value> {
+    let clean = raw.strip_prefix('\u{feff}').unwrap_or(raw).trim();
+    if clean.is_empty() {
+        anyhow::bail!("profile '{label}' is empty");
+    }
+    let parsed: Value = serde_yaml_ng::from_str(clean)
+        .with_context(|| format!("failed to parse YAML '{label}'"))?;
+    match parsed {
+        Value::Mapping(_) => Ok(parsed),
+        _ => anyhow::bail!("profile '{label}' top-level YAML node must be a mapping"),
+    }
+}
+
+fn load_base_profile(data_dir: &Path, profile_cfg: &ProfileConfig) -> Result<Value> {
+    let Some(raw_id) = profile_cfg
+        .current
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(build_skeleton_profile());
+    };
+
+    let current_id = dirs::validate_safe_id(raw_id)?;
+    let path = dirs::profile_file_path(data_dir, current_id);
+    if !path.exists() {
+        if current_id == "default" {
+            return Ok(build_skeleton_profile());
+        }
+        anyhow::bail!("active profile file does not exist: {}", path.display());
+    }
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("failed to read active profile {}", path.display()))?;
+    parse_profile_yaml(&raw, &path.display().to_string())
+}
+
+fn is_system_dns_entry(entry: &str) -> bool {
+    let lower = entry.trim().to_ascii_lowercase();
+    lower.is_empty()
+        || lower == "system"
+        || lower == "dhcp://system"
+        || lower.starts_with("system://")
+}
+
+fn filter_explicit_dns_entries(val: Option<&Value>) -> Vec<Value> {
+    let Some(Value::Sequence(seq)) = val else {
+        return Vec::new();
+    };
+    seq.iter()
+        .filter(|v| v.as_str().is_some_and(|s| !is_system_dns_entry(s)))
+        .cloned()
+        .collect()
+}
+
+fn enforce_android_safe_dns(root: &mut Mapping, ipv6: bool) {
+    let dns_entry = root
+        .entry(ykey("dns"))
+        .or_insert_with(|| Value::Mapping(Mapping::new()));
+    if !matches!(dns_entry, Value::Mapping(_)) {
+        *dns_entry = Value::Mapping(Mapping::new());
+    }
+    let Value::Mapping(dns_map) = dns_entry else {
+        return;
+    };
+
+    let explicit_default = filter_explicit_dns_entries(dns_map.get("default-nameserver"));
+    let explicit_main = filter_explicit_dns_entries(dns_map.get("nameserver"));
+
+    if explicit_default.is_empty() {
+        dns_map.insert(
+            ykey("default-nameserver"),
+            Value::Sequence(
+                FALLBACK_DEFAULT_NAMESERVERS
+                    .iter()
+                    .map(|s| ykey(s))
+                    .collect(),
+            ),
+        );
+    } else {
+        dns_map.insert(
+            ykey("default-nameserver"),
+            Value::Sequence(explicit_default),
+        );
+    }
+
+    if explicit_main.is_empty() {
+        dns_map.insert(
+            ykey("nameserver"),
+            Value::Sequence(FALLBACK_DOH_NAMESERVERS.iter().map(|s| ykey(s)).collect()),
+        );
+    } else {
+        dns_map.insert(ykey("nameserver"), Value::Sequence(explicit_main));
+    }
+
+    // Ensure DNS is enabled whenever fallback was required or not explicitly disabled.
+    if !dns_map.contains_key("enable") {
+        dns_map.insert(ykey("enable"), Value::Bool(true));
+    }
+    dns_map
+        .entry(ykey("enhanced-mode"))
+        .or_insert_with(|| ykey("fake-ip"));
+    dns_map
+        .entry(ykey("fake-ip-range"))
+        .or_insert_with(|| ykey("198.18.0.1/16"));
+    dns_map.insert(ykey("ipv6"), Value::Bool(ipv6));
+}
+
+fn synthesize_android_runtime_doc(
+    mut doc: Value,
+    app_cfg: &AppConfig,
+    mihomo_cfg: &ControledMihomoConfig,
+    ipc_secret: Option<&str>,
+) -> Result<String> {
+    let mut controlled_val =
+        serde_yaml_ng::to_value(mihomo_cfg).context("failed to serialize ControledMihomoConfig")?;
+    if let Value::Mapping(ref mut ctrl_map) = controlled_val {
+        ctrl_map.remove("external-controller");
+        ctrl_map.remove("secret");
+    }
+    deep_merge_yaml(&mut doc, controlled_val, false);
+
+    if let Value::Mapping(ref mut root) = doc {
+        // Always disable TCP external-controller on Android/mobile; IPC runs exclusively on Unix socket.
+        root.insert(ykey("external-controller"), ykey(""));
+        root.remove("external-controller-tls");
+        root.remove("external-controller-cors");
+        root.remove("external-controller-unix");
+        root.remove("external-controller-pipe");
+        root.remove("external-doh-server");
+        root.remove("external-ui");
+        root.remove("external-ui-url");
+        root.remove("external-ui-name");
+
+        if let Some(sec) = ipc_secret.map(str::trim).filter(|s| !s.is_empty()) {
+            root.insert(ykey("secret"), ykey(sec));
+        } else {
+            root.remove("secret");
+        }
+
+        // Core runtime toggles synced from AppConfig & ControledMihomoConfig
+        root.insert(
+            ykey("mixed-port"),
+            Value::Number(u64::from(app_cfg.mixed_port).into()),
+        );
+        root.insert(ykey("allow-lan"), Value::Bool(app_cfg.allow_lan));
+        root.insert(
+            ykey("bind-address"),
+            ykey(if app_cfg.allow_lan { "*" } else { "127.0.0.1" }),
+        );
+        root.insert(ykey("ipv6"), Value::Bool(app_cfg.ipv6));
+        root.insert(ykey("mode"), ykey(mihomo_cfg.mode.as_api_str()));
+        root.insert(ykey("geodata-loader"), ykey("memconservative"));
+
+        // Android VpnService owns the TUN device & routing; strictly disable Mihomo's self-managed
+        // TUN so live `PUT /configs?force=true` never tries to open `/dev/net/tun` on Android.
+        let tun_entry = root
+            .entry(ykey("tun"))
+            .or_insert_with(|| Value::Mapping(Mapping::new()));
+        if !matches!(tun_entry, Value::Mapping(_)) {
+            *tun_entry = Value::Mapping(Mapping::new());
+        }
+        if let Value::Mapping(ref mut tun_map) = tun_entry {
+            tun_map.insert(ykey("enable"), Value::Bool(false));
+            tun_map.insert(ykey("auto-route"), Value::Bool(false));
+            tun_map.insert(ykey("auto-detect-interface"), Value::Bool(false));
+            tun_map
+                .entry(ykey("stack"))
+                .or_insert_with(|| ykey("gvisor"));
+            tun_map
+                .entry(ykey("dns-hijack"))
+                .or_insert_with(|| Value::Sequence(vec![ykey("any:53")]));
+        }
+
+        // Inject reliable IP/DoH fallback DNS so Android never stalls without /etc/resolv.conf
+        enforce_android_safe_dns(root, app_cfg.ipv6);
+
+        let normalized_level = match root
+            .get("log-level")
+            .and_then(Value::as_str)
+            .unwrap_or("info")
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "debug" => "debug",
+            "info" => "info",
+            "warn" | "warning" => "warning",
+            "err" | "error" => "error",
+            "silent" => "silent",
+            _ => "info",
+        };
+        root.insert(ykey("log-level"), ykey(normalized_level));
+
+        if !root.contains_key("rules") {
+            root.insert(ykey("rules"), Value::Sequence(vec![ykey("MATCH,DIRECT")]));
+        }
+    }
+
+    serde_yaml_ng::to_string(&doc).context("failed to serialize compiled Android Mihomo config")
+}
+
+/// Compiles the active profile + app settings into an Android-safe `<data_dir>/work/config.yaml`.
+pub fn compile_runtime_config(
+    data_dir: &Path,
+    app_cfg: &AppConfig,
+    mihomo_cfg: &ControledMihomoConfig,
+    profile_cfg: &ProfileConfig,
+    ipc_secret: Option<&str>,
+) -> Result<PathBuf> {
+    let doc = load_base_profile(data_dir, profile_cfg)?;
+    let yaml_out = synthesize_android_runtime_doc(doc, app_cfg, mihomo_cfg, ipc_secret)?;
+    let out_path = dirs::work_config_path(data_dir);
+    dirs::atomic_write_str(&out_path, &yaml_out)?;
+    Ok(out_path)
+}
+
+/// Validates and synthesizes an unpersisted candidate YAML profile into `staged_out_path`
+/// before committing changes to `profiles/{id}.yaml` or activating the profile.
+pub fn compile_staged_profile_candidate(
+    app_cfg: &AppConfig,
+    mihomo_cfg: &ControledMihomoConfig,
+    candidate_id: &str,
+    candidate_yaml: &str,
+    ipc_secret: Option<&str>,
+    staged_out_path: &Path,
+) -> Result<()> {
+    let safe_id = dirs::validate_safe_id(candidate_id)?;
+    let doc = parse_profile_yaml(candidate_yaml, safe_id)?;
+    let yaml_out = synthesize_android_runtime_doc(doc, app_cfg, mihomo_cfg, ipc_secret)?;
+    dirs::atomic_write_str(staged_out_path, &yaml_out)?;
+    Ok(())
+}
+
+/// Extracts ordered proxy group names from a profile YAML (useful to preserve YAML order on live sync).
+pub fn extract_ordered_group_names(raw_yaml: &str) -> Vec<String> {
+    let Ok(Value::Mapping(root)) = parse_profile_yaml(raw_yaml, "preview") else {
+        return Vec::new();
+    };
+    let Some(Value::Sequence(groups)) = root.get("proxy-groups") else {
+        return Vec::new();
+    };
+    groups
+        .iter()
+        .filter_map(|g| g.get("name").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
+/// Parses proxy groups and routing rules directly from profile YAML so the user immediately sees
+/// imported groups, nodes, and rules before tapping Connect.
+pub fn extract_preview_from_yaml(raw_yaml: &str) -> Result<(Vec<ProxyGroupView>, Vec<RuleView>)> {
+    let doc = parse_profile_yaml(raw_yaml, "preview")?;
+    let Some(root) = doc.as_mapping() else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+
+    let mut proxy_meta: HashMap<String, (String, bool)> = HashMap::new();
+    if let Some(Value::Sequence(proxies)) = root.get("proxies") {
+        for p in proxies {
+            if let Some(m) = p.as_mapping() {
+                if let Some(name) = m.get("name").and_then(Value::as_str) {
+                    let ptype = m
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Proxy")
+                        .to_string();
+                    let udp = m.get("udp").and_then(Value::as_bool).unwrap_or(false);
+                    proxy_meta.insert(name.to_string(), (ptype, udp));
+                }
+            }
+        }
+    }
+
+    let mut group_names: HashSet<String> = HashSet::new();
+    if let Some(Value::Sequence(raw_groups)) = root.get("proxy-groups") {
+        for g in raw_groups {
+            if let Some(name) = g.get("name").and_then(Value::as_str) {
+                group_names.insert(name.to_string());
+            }
+        }
+    }
+
+    let mut groups = Vec::new();
+    if let Some(Value::Sequence(raw_groups)) = root.get("proxy-groups") {
+        for g in raw_groups {
+            let Some(m) = g.as_mapping() else {
+                continue;
+            };
+            let Some(name) = m.get("name").and_then(Value::as_str) else {
+                continue;
+            };
+            let group_type = m
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or("select")
+                .to_string();
+            let hidden = m.get("hidden").and_then(Value::as_bool).unwrap_or(false);
+
+            let mut all_nodes = Vec::new();
+            if let Some(Value::Sequence(members)) = m.get("proxies") {
+                for mem in members {
+                    let Some(node_name) = mem.as_str() else {
+                        continue;
+                    };
+                    let (ptype, udp) = if let Some((t, u)) = proxy_meta.get(node_name) {
+                        (t.clone(), *u)
+                    } else if node_name.eq_ignore_ascii_case("DIRECT") {
+                        ("Direct".to_string(), true)
+                    } else if node_name.eq_ignore_ascii_case("REJECT")
+                        || node_name.eq_ignore_ascii_case("REJECT-DROP")
+                    {
+                        ("Reject".to_string(), false)
+                    } else if group_names.contains(node_name) {
+                        ("Selector".to_string(), true)
+                    } else {
+                        ("Proxy".to_string(), false)
+                    };
+                    let mut view = ProxyNodeView::new(node_name, ptype);
+                    view.udp = udp;
+                    all_nodes.push(view);
+                }
+            }
+            let now = all_nodes
+                .first()
+                .map(|n| n.name.clone())
+                .unwrap_or_default();
+
+            groups.push(ProxyGroupView {
+                name: name.to_string(),
+                group_type,
+                now,
+                all: all_nodes,
+                hidden,
+                testing: false,
+                tested_count: 0,
+                total_test_count: 0,
+            });
+        }
+    }
+
+    let mut rules = Vec::new();
+    if let Some(Value::Sequence(raw_rules)) = root.get("rules") {
+        for item in raw_rules {
+            let line = match item {
+                Value::String(s) => s.trim().to_string(),
+                Value::Sequence(parts) => parts
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(","),
+                _ => continue,
+            };
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(rule_view) = parse_yaml_rule_line(rules.len(), &line) {
+                rules.push(rule_view);
+            }
+        }
+    }
+
+    Ok((groups, rules))
+}
+
+/// Counts `(unique_proxy_nodes, rules)` directly from raw YAML for profile card badges.
+pub fn extract_preview_counts(raw_yaml: &str) -> (usize, usize) {
+    let Ok(doc) = parse_profile_yaml(raw_yaml, "counts") else {
+        return (0, 0);
+    };
+    let Some(root) = doc.as_mapping() else {
+        return (0, 0);
+    };
+    let node_count = root
+        .get("proxies")
+        .and_then(Value::as_sequence)
+        .map(Vec::len)
+        .unwrap_or(0);
+    let rule_count = root
+        .get("rules")
+        .and_then(Value::as_sequence)
+        .map(Vec::len)
+        .unwrap_or(0);
+    (node_count, rule_count)
+}
+
+fn parse_yaml_rule_line(index: usize, line: &str) -> Option<RuleView> {
+    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+    if parts.len() < 2 || parts[0].is_empty() {
+        return None;
+    }
+    let rule_type = parts[0].to_string();
+    let upper = rule_type.to_ascii_uppercase();
+    if upper == "MATCH" || upper == "FINAL" {
+        return Some(RuleView {
+            index,
+            rule_type,
+            payload: String::new(),
+            proxy: parts[1].to_string(),
+            disabled: false,
+            hit_count: 0,
+        });
+    }
+    if parts.len() < 3 {
+        return None;
+    }
+    let last_is_option = parts
+        .last()
+        .is_some_and(|p| p.eq_ignore_ascii_case("no-resolve") || p.eq_ignore_ascii_case("src"));
+    let (proxy_idx, suffix_opt) = if last_is_option && parts.len() >= 4 {
+        (parts.len() - 2, Some(parts[parts.len() - 1]))
+    } else {
+        (parts.len() - 1, None)
+    };
+    let mut payload = parts[1..proxy_idx].join(",");
+    if let Some(opt) = suffix_opt {
+        if !payload.is_empty() {
+            payload.push(',');
+        }
+        payload.push_str(opt);
+    }
+    Some(RuleView {
+        index,
+        rule_type,
+        payload,
+        proxy: parts[proxy_idx].to_string(),
+        disabled: false,
+        hit_count: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn android_runtime_synthesis_enforces_security_tun_and_dns_fallbacks() {
+        let dir = std::env::temp_dir().join(format!("cm_core_factory_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dirs::ensure_data_subdirs(&dir).unwrap();
+
+        let profile_yaml = r#"
+external-controller: 0.0.0.0:9090
+external-controller-tls: 0.0.0.0:9443
+external-controller-unix: /tmp/untrusted.sock
+external-controller-pipe: '\\.\pipe\mihomo'
+external-doh-server: /dns-query
+external-ui: /tmp/ui
+external-ui-name: xd
+external-ui-url: https://example.invalid/ui.zip
+tun:
+  enable: true
+  auto-route: true
+  auto-detect-interface: true
+dns:
+  enable: true
+  default-nameserver:
+    - system
+  nameserver:
+    - system
+proxies:
+  - name: "🇭🇰 HK 01"
+    type: ss
+    server: 1.2.3.4
+    port: 443
+    udp: true
+proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+      - "🇭🇰 HK 01"
+      - DIRECT
+rules:
+  - DOMAIN-SUFFIX,google.com,PROXY
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - MATCH,PROXY
+"#;
+        dirs::atomic_write_str(&dirs::profile_file_path(&dir, "p1"), profile_yaml).unwrap();
+        let app_cfg = AppConfig {
+            mixed_port: 7895,
+            allow_lan: false,
+            ipv6: true,
+            ..AppConfig::default()
+        };
+        let mihomo_cfg = ControledMihomoConfig::default();
+        let profile_cfg = ProfileConfig {
+            current: Some("p1".to_string()),
+            items: Vec::new(),
+            extra: Default::default(),
+        };
+
+        let out_path =
+            compile_runtime_config(&dir, &app_cfg, &mihomo_cfg, &profile_cfg, Some("sec123"))
+                .unwrap();
+        let compiled_raw = fs::read_to_string(&out_path).unwrap();
+        let doc: Value = serde_yaml_ng::from_str(&compiled_raw).unwrap();
+
+        assert_eq!(doc["external-controller"], Value::String(String::new()));
+        assert!(doc.get("external-controller-tls").is_none());
+        assert!(doc.get("external-controller-unix").is_none());
+        assert!(doc.get("external-controller-pipe").is_none());
+        assert!(doc.get("external-doh-server").is_none());
+        assert!(doc.get("external-ui").is_none());
+        assert!(doc.get("external-ui-name").is_none());
+        assert!(doc.get("external-ui-url").is_none());
+        assert_eq!(doc["secret"], Value::String("sec123".to_string()));
+        assert_eq!(doc["mixed-port"], Value::Number(7895.into()));
+        assert_eq!(doc["bind-address"], Value::String("127.0.0.1".to_string()));
+        assert_eq!(doc["ipv6"], Value::Bool(true));
+        assert_eq!(
+            doc["geodata-loader"],
+            Value::String("memconservative".to_string())
+        );
+        assert_eq!(doc["tun"]["enable"], Value::Bool(false));
+        assert_eq!(doc["tun"]["auto-route"], Value::Bool(false));
+        assert_eq!(doc["tun"]["auto-detect-interface"], Value::Bool(false));
+
+        let ns = doc["dns"]["nameserver"].as_sequence().unwrap();
+        assert!(!ns.is_empty());
+        assert!(ns.iter().all(|v| v.as_str() != Some("system")));
+        let def_ns = doc["dns"]["default-nameserver"].as_sequence().unwrap();
+        assert!(def_ns.iter().any(|v| v.as_str() == Some("223.5.5.5")));
+
+        // Verify offline preview extraction
+        let (groups, rules) = extract_preview_from_yaml(profile_yaml).unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].name, "PROXY");
+        assert_eq!(groups[0].now, "🇭🇰 HK 01");
+        assert_eq!(groups[0].all[0].region_badge.as_deref(), Some("HK"));
+        assert_eq!(groups[0].all[0].display_name, "HK 01");
+        assert_eq!(rules.len(), 3);
+        assert_eq!(rules[1].payload, "192.168.0.0/16,no-resolve");
+        assert_eq!(rules[1].proxy, "DIRECT");
+        assert_eq!(rules[2].rule_type, "MATCH");
+        assert_eq!(rules[2].proxy, "PROXY");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

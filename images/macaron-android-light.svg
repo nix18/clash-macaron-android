@@ -1,0 +1,343 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 600" width="1160" height="600" role="img" aria-label="Clash Macaron Android - Vanilla Oat Patisserie Light Theme Preview">
+  <defs>
+    <linearGradient id="bgLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F7F3EC"/>
+      <stop offset="55%" stop-color="#F4EFE7"/>
+      <stop offset="100%" stop-color="#EFE8F4"/>
+    </linearGradient>
+    <linearGradient id="heroCardLight" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#FCF9F4"/>
+      <stop offset="100%" stop-color="#F2EFF9"/>
+    </linearGradient>
+    <linearGradient id="sparkFillLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#62AE92" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#62AE92" stop-opacity="0.02"/>
+    </linearGradient>
+    <filter id="cardShadowLight" x="-8%" y="-8%" width="116%" height="120%">
+      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#453D3B" flood-opacity="0.08"/>
+    </filter>
+    <!-- Reusable Twin-Antennae Soft Taro + Cream + Mint Double-Shell Macaron Emblem -->
+    <g id="macaronIcon">
+      <ellipse cx="54" cy="82.5" rx="27" ry="4" fill="#E5DDD1"/>
+      <line x1="41.5" y1="34.5" x2="35.5" y2="25.2" stroke="#7668A6" stroke-width="3.4" stroke-linecap="round"/>
+      <line x1="66.5" y1="34.5" x2="72.5" y2="25.2" stroke="#7668A6" stroke-width="3.4" stroke-linecap="round"/>
+      <circle cx="35.5" cy="25.2" r="3" fill="#62AE92"/>
+      <circle cx="72.5" cy="25.2" r="3" fill="#E39D78"/>
+      <path d="M26,64.5 L82,64.5 C82,74.8 71.2,81.5 54,81.5 C36.8,81.5 26,74.8 26,64.5 Z" fill="#62AE92"/>
+      <rect x="24.5" y="60.2" width="59" height="6.2" rx="3.1" fill="#79C0A6"/>
+      <rect x="25.5" y="52.8" width="57" height="8.4" rx="4.2" fill="#FCF9F4"/>
+      <path d="M25.5,53.2 C25.5,38.4 37.8,29.5 54,29.5 C70.2,29.5 82.5,38.4 82.5,53.2 Z" fill="#8B7CC0"/>
+      <path d="M35,37.8 C40.5,33.4 47.4,31.8 55,32.2 C58,32.4 58.2,35.4 55,35.7 C48.8,36 42.6,37.6 37.8,41 C35.2,42.8 32.8,39.6 35,37.8 Z" fill="#A79AD6"/>
+      <rect x="24.2" y="49.8" width="59.6" height="6" rx="3" fill="#7668A6"/>
+      <circle cx="42.5" cy="44.2" r="3" fill="#3A3142"/>
+      <circle cx="65.5" cy="44.2" r="3" fill="#3A3142"/>
+      <circle cx="43.5" cy="43.2" r="1" fill="#FCF9F4"/>
+      <circle cx="66.5" cy="43.2" r="1" fill="#FCF9F4"/>
+      <ellipse cx="34.5" cy="47.7" rx="3.2" ry="1.9" fill="#F0B5C4"/>
+      <ellipse cx="73.5" cy="47.7" rx="3.2" ry="1.9" fill="#F0B5C4"/>
+      <path d="M50.5,45.6 C51.8,47.6 56.2,47.6 57.5,45.6" fill="none" stroke="#3A3142" stroke-width="2.1" stroke-linecap="round"/>
+      <polygon points="54,54.2 55.8,57 54,59.8 52.2,57" fill="#7668A6"/>
+    </g>
+  </defs>
+
+  <!-- Outer Showcase Canvas -->
+  <rect x="1" y="1" width="1158" height="598" rx="28" fill="url(#bgLight)" stroke="#E5DDD1" stroke-width="2"/>
+  <circle cx="1060" cy="70" r="130" fill="#EFEBF8" opacity="0.65"/>
+  <circle cx="110" cy="540" r="110" fill="#ECF5F0" opacity="0.7"/>
+
+  <!-- Top Showcase Header -->
+  <g transform="translate(34, 16)">
+    <rect x="0" y="6" width="52" height="52" rx="15" fill="#FCF9F4" stroke="#E5DDD1" stroke-width="1.5"/>
+    <use href="#macaronIcon" transform="translate(2, 8) scale(0.45)"/>
+    <text x="66" y="29" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="21" font-weight="700" fill="#453D3B">Clash Macaron Android</text>
+    <text x="66" y="49" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="12.5" fill="#6B615D">Vanilla Oat Patisserie Light · Pure-Rust Slint 1.19 + Isolated :vpn Mihomo Core</text>
+
+    <g transform="translate(700, 17)">
+      <rect x="0" y="0" width="122" height="26" rx="13" fill="#EFEBF8" stroke="#D1C7E8"/>
+      <text x="61" y="17" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#655599">Pure-Rust UI</text>
+      <rect x="132" y="0" width="112" height="26" rx="13" fill="#ECF5F0" stroke="#BDD9CB"/>
+      <text x="188" y="17" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#2E6E56">Isolated :vpn</text>
+      <rect x="254" y="0" width="136" height="26" rx="13" fill="#EEF4FA" stroke="#C3D7E8"/>
+      <text x="322" y="17" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#3B658E">16KB ELF Ready</text>
+    </g>
+  </g>
+
+  <!-- ==================== SCREEN 1: HOME ==================== -->
+  <g transform="translate(34, 88)" filter="url(#cardShadowLight)">
+    <rect x="0" y="0" width="256" height="486" rx="30" fill="#453D3B"/>
+    <rect x="6" y="6" width="244" height="474" rx="25" fill="#F7F3EC"/>
+    <!-- Status Bar -->
+    <circle cx="128" cy="18" r="4" fill="#453D3B"/>
+    <text x="20" y="22" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">9:41</text>
+    <text x="234" y="22" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">5G · 94%</text>
+
+    <!-- App Top Header -->
+    <g transform="translate(18, 34)">
+      <use href="#macaronIcon" transform="translate(-4, -2) scale(0.32)"/>
+      <text x="32" y="15" font-family="system-ui, sans-serif" font-size="13.5" font-weight="700" fill="#453D3B">Clash Macaron</text>
+      <text x="32" y="28" font-family="system-ui, sans-serif" font-size="9.5" fill="#827772">Mihomo v1.19.35 · UDS</text>
+      <rect x="170" y="3" width="48" height="24" rx="12" fill="#FCF9F4" stroke="#E5DDD1"/>
+      <circle cx="184" cy="15" r="5" fill="#E39D78"/>
+      <text x="203" y="18.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="600" fill="#6B615D">Light</text>
+    </g>
+
+    <!-- Hero Connect Card -->
+    <rect x="16" y="76" width="224" height="142" rx="18" fill="url(#heroCardLight)" stroke="#D1C7E8" stroke-width="1.2"/>
+    <rect x="28" y="88" width="84" height="20" rx="10" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <circle cx="39" cy="98" r="3.5" fill="#2E6E56"/>
+    <text x="48" y="101.5" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#2E6E56">Connected</text>
+    <text x="228" y="101.5" text-anchor="end" font-family="ui-monospace, monospace" font-size="10" font-weight="600" fill="#655599">02:14:38</text>
+
+    <text x="28" y="128" font-family="system-ui, sans-serif" font-size="14" font-weight="700" fill="#453D3B">Hong Kong 01 · IEPL</text>
+    <rect x="28" y="136" width="26" height="16" rx="5" fill="#EFEBF8" stroke="#D1C7E8"/>
+    <text x="41" y="147.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#655599">HK</text>
+    <text x="60" y="147.5" font-family="system-ui, sans-serif" font-size="10" fill="#6B615D">Proxy · 38 ms · TUN gVisor</text>
+
+    <rect x="28" y="164" width="200" height="40" rx="14" fill="#7668A6"/>
+    <text x="128" y="188.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="700" fill="#FCF9F4">Disconnect VPN</text>
+
+    <!-- Mode Selector -->
+    <rect x="16" y="230" width="224" height="36" rx="12" fill="#F4EFE7" stroke="#E5DDD1"/>
+    <rect x="20" y="234" width="70" height="28" rx="9" fill="#7668A6"/>
+    <text x="55" y="251.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#FCF9F4">Rule</text>
+    <text x="128" y="251.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#6B615D">Global</text>
+    <text x="201" y="251.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="11" font-weight="600" fill="#6B615D">Direct</text>
+
+    <!-- Traffic Sparkline Card -->
+    <rect x="16" y="278" width="224" height="108" rx="16" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="28" y="297" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#453D3B">Live Telemetry (1 Hz)</text>
+    <rect x="174" y="285" width="54" height="16" rx="8" fill="#EEF4FA"/>
+    <text x="201" y="296" text-anchor="middle" font-family="system-ui, sans-serif" font-size="8.5" font-weight="600" fill="#3B658E">31.4 MB</text>
+
+    <text x="28" y="318" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#2E6E56">↓ 4.2 MB/s</text>
+    <text x="132" y="318" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#3B658E">↑ 680 KB/s</text>
+
+    <path d="M28,372 L28,358 C48,354 62,340 82,346 C102,352 118,328 140,334 C162,340 176,326 198,332 C210,335 220,328 228,330 L228,372 Z" fill="url(#sparkFillLight)"/>
+    <path d="M28,358 C48,354 62,340 82,346 C102,352 118,328 140,334 C162,340 176,326 198,332 C210,335 220,328 228,330" fill="none" stroke="#2E6E56" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M28,368 C54,366 78,360 106,363 C136,366 164,354 194,358 C210,360 220,356 228,355" fill="none" stroke="#3B658E" stroke-width="1.6" stroke-dasharray="3,2"/>
+
+    <!-- Quick Stat Strip -->
+    <rect x="16" y="396" width="108" height="28" rx="10" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="70" y="413.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#6B615D">18 Active Conns</text>
+    <rect x="132" y="396" width="108" height="28" rx="10" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="186" y="413.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#6B615D">248 Rules Ready</text>
+
+    <!-- Bottom Nav Bar -->
+    <rect x="6" y="432" width="244" height="48" rx="20" fill="#F4EFE7"/>
+    <line x1="6" y1="432" x2="250" y2="432" stroke="#E5DDD1"/>
+    <rect x="18" y="440" width="52" height="30" rx="12" fill="#EFEBF8"/>
+    <text x="44" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#655599">Home</text>
+    <text x="100" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Proxies</text>
+    <text x="158" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Profiles</text>
+    <text x="216" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Settings</text>
+  </g>
+
+  <!-- ==================== SCREEN 2: PROXIES ==================== -->
+  <g transform="translate(314, 88)" filter="url(#cardShadowLight)">
+    <rect x="0" y="0" width="256" height="486" rx="30" fill="#453D3B"/>
+    <rect x="6" y="6" width="244" height="474" rx="25" fill="#F7F3EC"/>
+    <circle cx="128" cy="18" r="4" fill="#453D3B"/>
+    <text x="20" y="22" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">9:41</text>
+    <text x="234" y="22" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">5G · 94%</text>
+
+    <text x="18" y="50" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#453D3B">Proxies</text>
+    <rect x="136" y="34" width="48" height="22" rx="11" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <text x="160" y="48.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="#2E6E56">Test</text>
+    <rect x="190" y="34" width="50" height="22" rx="11" fill="#EFEBF8" stroke="#D1C7E8"/>
+    <text x="215" y="48.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="#655599">Best</text>
+
+    <!-- Group Tabs -->
+    <rect x="16" y="66" width="66" height="26" rx="13" fill="#7668A6"/>
+    <text x="49" y="82.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#FCF9F4">Proxy</text>
+    <rect x="88" y="66" width="62" height="26" rx="13" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="119" y="82.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">Auto</text>
+    <rect x="156" y="66" width="84" height="26" rx="13" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="198" y="82.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">Streaming</text>
+
+    <!-- Search Input -->
+    <rect x="16" y="102" width="224" height="30" rx="10" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="28" y="121" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Fuzzy filter nodes (HK, JP, VLESS)...</text>
+
+    <!-- Node Card 1 (Selected) -->
+    <rect x="16" y="142" width="224" height="62" rx="14" fill="#EBF4EE" stroke="#BDD9CB" stroke-width="1.4"/>
+    <rect x="26" y="154" width="28" height="20" rx="6" fill="#EFEBF8" stroke="#D1C7E8"/>
+    <text x="40" y="168" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#655599">HK</text>
+    <text x="62" y="167" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#453D3B">Hong Kong 01 · IEPL</text>
+    <text x="62" y="185" font-family="system-ui, sans-serif" font-size="9.5" fill="#6B615D">VLESS · Reality · UDP</text>
+    <rect x="184" y="156" width="46" height="20" rx="10" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <text x="207" y="169.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#2E6E56">38 ms</text>
+
+    <!-- Node Card 2 -->
+    <rect x="16" y="212" width="224" height="62" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <rect x="26" y="224" width="28" height="20" rx="6" fill="#EEF4FA" stroke="#C3D7E8"/>
+    <text x="40" y="238" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#3B658E">JP</text>
+    <text x="62" y="237" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#453D3B">Tokyo 01 · SoftBank</text>
+    <text x="62" y="255" font-family="system-ui, sans-serif" font-size="9.5" fill="#6B615D">Hysteria2 · UDP</text>
+    <rect x="184" y="226" width="46" height="20" rx="10" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <text x="207" y="239.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#2E6E56">64 ms</text>
+
+    <!-- Node Card 3 -->
+    <rect x="16" y="282" width="224" height="62" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <rect x="26" y="294" width="28" height="20" rx="6" fill="#F9F1E8" stroke="#E5CAB2"/>
+    <text x="40" y="308" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#945328">US</text>
+    <text x="62" y="307" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#453D3B">Los Angeles 01 · GIA</text>
+    <text x="62" y="325" font-family="system-ui, sans-serif" font-size="9.5" fill="#6B615D">Shadowsocks · 2022</text>
+    <rect x="180" y="296" width="50" height="20" rx="10" fill="#F9F1E8" stroke="#E5CAB2"/>
+    <text x="205" y="309.5" text-anchor="middle" font-family="ui-monospace, monospace" font-size="9.5" font-weight="700" fill="#945328">168 ms</text>
+
+    <!-- Node Card 4 -->
+    <rect x="16" y="352" width="224" height="62" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <rect x="26" y="364" width="28" height="20" rx="6" fill="#F9EEF0" stroke="#E7C4C9"/>
+    <text x="40" y="378" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#A64856">SG</text>
+    <text x="62" y="377" font-family="system-ui, sans-serif" font-size="11.5" font-weight="700" fill="#453D3B">Singapore 02 · Backup</text>
+    <text x="62" y="395" font-family="system-ui, sans-serif" font-size="9.5" fill="#6B615D">Trojan · TLS</text>
+    <rect x="176" y="366" width="54" height="20" rx="10" fill="#F9EEF0" stroke="#E7C4C9"/>
+    <text x="203" y="379.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="#A64856">Timeout</text>
+
+    <!-- Bottom Nav Bar -->
+    <rect x="6" y="432" width="244" height="48" rx="20" fill="#F4EFE7"/>
+    <line x1="6" y1="432" x2="250" y2="432" stroke="#E5DDD1"/>
+    <text x="44" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Home</text>
+    <rect x="74" y="440" width="54" height="30" rx="12" fill="#EFEBF8"/>
+    <text x="101" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#655599">Proxies</text>
+    <text x="158" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Profiles</text>
+    <text x="216" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Settings</text>
+  </g>
+
+  <!-- ==================== SCREEN 3: PROFILES & ROUTE PREVIEW ==================== -->
+  <g transform="translate(594, 88)" filter="url(#cardShadowLight)">
+    <rect x="0" y="0" width="256" height="486" rx="30" fill="#453D3B"/>
+    <rect x="6" y="6" width="244" height="474" rx="25" fill="#F7F3EC"/>
+    <circle cx="128" cy="18" r="4" fill="#453D3B"/>
+    <text x="20" y="22" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">9:41</text>
+    <text x="234" y="22" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">5G · 94%</text>
+
+    <text x="18" y="50" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#453D3B">Profiles &amp; Routes</text>
+
+    <!-- Import Card -->
+    <rect x="16" y="62" width="224" height="72" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <rect x="26" y="72" width="204" height="24" rx="8" fill="#F7F3EC" stroke="#E5DDD1"/>
+    <text x="34" y="87.5" font-family="system-ui, sans-serif" font-size="9" fill="#827772">https://sub.example.com/clash.yaml</text>
+    <rect x="26" y="102" width="76" height="22" rx="9" fill="#7668A6"/>
+    <text x="64" y="116.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="700" fill="#FCF9F4">Import URL</text>
+    <rect x="108" y="102" width="58" height="22" rx="9" fill="#EFEBF8" stroke="#D1C7E8"/>
+    <text x="137" y="116.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#655599">Paste</text>
+    <rect x="172" y="102" width="58" height="22" rx="9" fill="#EEF4FA" stroke="#C3D7E8"/>
+    <text x="201" y="116.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9.5" font-weight="600" fill="#3B658E">YAML</text>
+
+    <!-- Active Profile Card -->
+    <rect x="16" y="144" width="224" height="96" rx="16" fill="#EBF4EE" stroke="#BDD9CB" stroke-width="1.3"/>
+    <text x="28" y="165" font-family="system-ui, sans-serif" font-size="12" font-weight="700" fill="#453D3B">Patisserie Cloud Main</text>
+    <rect x="184" y="152" width="46" height="18" rx="9" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <text x="207" y="164" text-anchor="middle" font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#2E6E56">Active</text>
+    <text x="28" y="183" font-family="system-ui, sans-serif" font-size="9.5" fill="#6B615D">42 nodes · 248 rules · Updated 4m ago</text>
+    <rect x="28" y="195" width="200" height="8" rx="4" fill="#DCEAE2"/>
+    <rect x="28" y="195" width="66" height="8" rx="4" fill="#62AE92"/>
+    <text x="28" y="218" font-family="system-ui, sans-serif" font-size="9" font-weight="600" fill="#2E6E56">128.4 GB / 500 GB</text>
+    <text x="228" y="218" text-anchor="end" font-family="system-ui, sans-serif" font-size="9" fill="#6B615D">Exp 2026-12</text>
+
+    <!-- Offline Route Preview Card -->
+    <rect x="16" y="252" width="224" height="164" rx="16" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="28" y="272" font-family="system-ui, sans-serif" font-size="11" font-weight="700" fill="#453D3B">Offline Route Preview</text>
+    <rect x="28" y="282" width="200" height="26" rx="8" fill="#F7F3EC" stroke="#E5DDD1"/>
+    <text x="36" y="298.5" font-family="ui-monospace, monospace" font-size="9.5" fill="#453D3B">api.github.com : 443 · TCP</text>
+
+    <rect x="28" y="318" width="200" height="36" rx="10" fill="#F2EFF9" stroke="#D1C7E8"/>
+    <text x="38" y="333" font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#655599">MATCHED RULE #12</text>
+    <text x="38" y="347" font-family="ui-monospace, monospace" font-size="9.5" fill="#453D3B">DOMAIN-SUFFIX,github.com</text>
+
+    <text x="28" y="374" font-family="system-ui, sans-serif" font-size="9" font-weight="600" fill="#827772">Resolved Chain:</text>
+    <rect x="28" y="382" width="54" height="22" rx="8" fill="#EEF4FA" stroke="#C3D7E8"/>
+    <text x="55" y="396.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="#3B658E">Proxy</text>
+    <text x="90" y="396.5" font-family="system-ui, sans-serif" font-size="10" fill="#827772">→</text>
+    <rect x="102" y="382" width="126" height="22" rx="8" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <text x="165" y="396.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="#2E6E56">[HK] Hong Kong 01</text>
+
+    <!-- Bottom Nav Bar -->
+    <rect x="6" y="432" width="244" height="48" rx="20" fill="#F4EFE7"/>
+    <line x1="6" y1="432" x2="250" y2="432" stroke="#E5DDD1"/>
+    <text x="44" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Home</text>
+    <text x="101" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Proxies</text>
+    <rect x="131" y="440" width="56" height="30" rx="12" fill="#EFEBF8"/>
+    <text x="159" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#655599">Profiles</text>
+    <text x="216" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Settings</text>
+  </g>
+
+  <!-- ==================== SCREEN 4: SETTINGS & PER-APP PROXY ==================== -->
+  <g transform="translate(874, 88)" filter="url(#cardShadowLight)">
+    <rect x="0" y="0" width="256" height="486" rx="30" fill="#453D3B"/>
+    <rect x="6" y="6" width="244" height="474" rx="25" fill="#F7F3EC"/>
+    <circle cx="128" cy="18" r="4" fill="#453D3B"/>
+    <text x="20" y="22" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">9:41</text>
+    <text x="234" y="22" text-anchor="end" font-family="system-ui, sans-serif" font-size="10" font-weight="600" fill="#6B615D">5G · 94%</text>
+
+    <text x="18" y="50" font-family="system-ui, sans-serif" font-size="15" font-weight="700" fill="#453D3B">Settings</text>
+
+    <!-- Appearance & Language -->
+    <rect x="16" y="62" width="224" height="86" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="28" y="81" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#6B615D">Theme &amp; Language</text>
+    <rect x="28" y="89" width="62" height="22" rx="8" fill="#7668A6"/>
+    <text x="59" y="103.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="700" fill="#FCF9F4">Light</text>
+    <rect x="96" y="89" width="62" height="22" rx="8" fill="#F4EFE7"/>
+    <text x="127" y="103.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" fill="#6B615D">Dark</text>
+    <rect x="164" y="89" width="64" height="22" rx="8" fill="#F4EFE7"/>
+    <text x="196" y="103.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" fill="#6B615D">System</text>
+
+    <text x="28" y="135" font-family="system-ui, sans-serif" font-size="9.5" fill="#6B615D">Language</text>
+    <rect x="116" y="121" width="112" height="20" rx="8" fill="#EFEBF8" stroke="#D1C7E8"/>
+    <text x="172" y="134.5" text-anchor="middle" font-family="system-ui, sans-serif" font-size="9" font-weight="600" fill="#655599">简体中文 · EN · 日本語</text>
+
+    <!-- VPN Network Toggles -->
+    <rect x="16" y="158" width="224" height="82" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="28" y="180" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#453D3B">Bypass LAN &amp; Private CIDRs</text>
+    <rect x="196" y="168" width="32" height="16" rx="8" fill="#62AE92"/>
+    <circle cx="220" cy="176" r="6" fill="#FCF9F4"/>
+
+    <line x1="28" y1="195" x2="228" y2="195" stroke="#EFEAE2"/>
+    <text x="28" y="213" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#453D3B">IPv6 TUN Stack</text>
+    <rect x="196" y="201" width="32" height="16" rx="8" fill="#D4C8B8"/>
+    <circle cx="204" cy="209" r="6" fill="#FCF9F4"/>
+    <text x="28" y="232" font-family="system-ui, sans-serif" font-size="9" fill="#827772">Mixed Port :7890 · Boot Auto-Start Off</text>
+
+    <!-- Per-App Proxy Card -->
+    <rect x="16" y="250" width="224" height="166" rx="14" fill="#FCF9F4" stroke="#E5DDD1"/>
+    <text x="28" y="270" font-family="system-ui, sans-serif" font-size="10.5" font-weight="700" fill="#453D3B">Per-App Proxy</text>
+    <rect x="150" y="257" width="78" height="18" rx="9" fill="#F9F1E8" stroke="#E5CAB2"/>
+    <text x="189" y="269" text-anchor="middle" font-family="system-ui, sans-serif" font-size="8.5" font-weight="700" fill="#945328">Allowlist (3)</text>
+
+    <!-- App Row 1 -->
+    <circle cx="40" cy="296" r="12" fill="#ECF5F0" stroke="#BDD9CB"/>
+    <text x="40" y="300" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#2E6E56">F</text>
+    <text x="60" y="294" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#453D3B">Firefox</text>
+    <text x="60" y="306" font-family="ui-monospace, monospace" font-size="8" fill="#827772">org.mozilla.firefox</text>
+    <rect x="200" y="289" width="28" height="14" rx="7" fill="#7668A6"/>
+    <circle cx="221" cy="296" r="5" fill="#FCF9F4"/>
+
+    <!-- App Row 2 -->
+    <circle cx="40" cy="336" r="12" fill="#EEF4FA" stroke="#C3D7E8"/>
+    <text x="40" y="340" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#3B658E">T</text>
+    <text x="60" y="334" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#453D3B">Telegram</text>
+    <text x="60" y="346" font-family="ui-monospace, monospace" font-size="8" fill="#827772">org.telegram.messenger</text>
+    <rect x="200" y="329" width="28" height="14" rx="7" fill="#7668A6"/>
+    <circle cx="221" cy="336" r="5" fill="#FCF9F4"/>
+
+    <!-- App Row 3 -->
+    <circle cx="40" cy="376" r="12" fill="#F9EEF0" stroke="#E7C4C9"/>
+    <text x="40" y="380" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#A64856">S</text>
+    <text x="60" y="374" font-family="system-ui, sans-serif" font-size="10.5" font-weight="600" fill="#453D3B">Spotify</text>
+    <text x="60" y="386" font-family="ui-monospace, monospace" font-size="8" fill="#827772">com.spotify.music</text>
+    <rect x="200" y="369" width="28" height="14" rx="7" fill="#7668A6"/>
+    <circle cx="221" cy="376" r="5" fill="#FCF9F4"/>
+
+    <text x="28" y="408" font-family="system-ui, sans-serif" font-size="8.5" fill="#827772">Self-excluded automatically to prevent VPN loop</text>
+
+    <!-- Bottom Nav Bar -->
+    <rect x="6" y="432" width="244" height="48" rx="20" fill="#F4EFE7"/>
+    <line x1="6" y1="432" x2="250" y2="432" stroke="#E5DDD1"/>
+    <text x="44" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Home</text>
+    <text x="101" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Proxies</text>
+    <text x="159" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" fill="#827772">Profiles</text>
+    <rect x="188" y="440" width="56" height="30" rx="12" fill="#EFEBF8"/>
+    <text x="216" y="459" text-anchor="middle" font-family="system-ui, sans-serif" font-size="10" font-weight="700" fill="#655599">Settings</text>
+  </g>
+</svg>

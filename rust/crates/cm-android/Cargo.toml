@@ -1,0 +1,33 @@
+[package]
+name = "cm-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "clash_macaron"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+ci-walkthrough = []
+
+[dependencies]
+cm-types = { path = "../cm-types" }
+cm-core = { path = "../cm-core" }
+cm-ui = { path = "../cm-ui" }
+anyhow = { workspace = true }
+parking_lot = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+slint = { workspace = true, features = ["compat-1-2", "std"] }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.14"
+jni = { workspace = true }
+slint = { workspace = true, features = ["compat-1-2", "std", "backend-android-activity-06", "accessibility"] }
+tracing = { workspace = true, features = ["log"] }

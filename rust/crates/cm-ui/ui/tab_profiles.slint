@@ -1,0 +1,588 @@
+// Tab 2: Profiles & Rules — 2-way segmented bar (Profiles | Rules & Route Preview)
+
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+import { ProfileRowItem, RuleRowItem, RouteHopItem } from "models.slint";
+import { MacaronCard, MacaronBadge, MacaronButton, MacaronChip, MacaronLineEdit } from "components.slint";
+import { IconClipboard, IconPlus, IconDocument, IconRefresh, IconTrash, IconShield, IconChevron } from "icons.slint";
+
+export component TabProfiles inherits Rectangle {
+    in-out property <int> sub-tab: 0; // 0=Profiles, 1=Rules & Route Preview
+    in-out property <string> import-url-text: "";
+    in-out property <string> import-name-text: "";
+    in property <[ProfileRowItem]> profiles: [];
+
+    // Route Preview & Rules
+    in-out property <string> route-host: "www.google.com";
+    in-out property <string> route-port: "443";
+    in-out property <bool> route-is-udp: false;
+    in property <bool> route-preview-has-result: false;
+    in property <string> route-matched-badge: "";
+    in property <string> route-final-exit: "";
+    in property <[RouteHopItem]> route-hops: [];
+
+    in-out property <string> rule-search-query: "";
+    in property <int> total-rule-count: 0;
+    in property <[RuleRowItem]> rules: [];
+
+    callback paste-clipboard-url();
+    callback import-url-clicked(string, string);
+    callback open-local-yaml();
+    callback activate-profile(string);
+    callback refresh-profile(string);
+    callback delete-profile(string);
+    callback evaluate-route-preview(string, string, bool);
+    callback rule-search-changed(string);
+    callback toggle-rule-disabled(int, bool);
+
+    background: transparent;
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+
+        // 2-Way Segmented Bar (Profiles | Rules & Route Preview)
+        Rectangle {
+            height: 48px;
+            border-radius: Theme.radius-pill;
+            background: Theme.bg-bar;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 4px;
+
+                seg-profiles := Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: root.sub-tab == 0 ? Theme.bg-card : transparent;
+                    border-width: root.sub-tab == 0 ? 1px : 0px;
+                    border-color: Theme.border-subtle;
+
+                    accessible-role: tab;
+                    accessible-label: "subtab-profiles";
+                    accessible-action-default => { root.sub-tab = 0; }
+
+                    TouchArea { clicked => { root.sub-tab = 0; } }
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-profiles;
+                        font-size: 13px;
+                        font-weight: root.sub-tab == 0 ? 700 : 500;
+                        color: root.sub-tab == 0 ? Theme.lavender-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                seg-rules := Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: root.sub-tab == 1 ? Theme.bg-card : transparent;
+                    border-width: root.sub-tab == 1 ? 1px : 0px;
+                    border-color: Theme.border-subtle;
+
+                    accessible-role: tab;
+                    accessible-label: "subtab-rules";
+                    accessible-action-default => { root.sub-tab = 1; }
+
+                    TouchArea { clicked => { root.sub-tab = 1; } }
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-rules;
+                        font-size: 13px;
+                        font-weight: root.sub-tab == 1 ? 700 : 500;
+                        color: root.sub-tab == 1 ? Theme.sky-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Subtab 0: Profiles
+        if (root.sub-tab == 0) : Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: profiles-col.preferred-height;
+
+            profiles-col := VerticalLayout {
+                width: parent.width;
+                spacing: 12px;
+                padding-bottom: 16px;
+
+                // Import Subscription / Local YAML Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        Text {
+                            text: I18n.import-card-title;
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                        }
+
+                        import-url-input := MacaronLineEdit {
+                            text <=> root.import-url-text;
+                            placeholder-text: I18n.url-placeholder;
+                            acc-label: "import-url-input";
+                            accepted(val) => { root.import-url-clicked(root.import-name-text, val); }
+                        }
+
+                        MacaronLineEdit {
+                            text <=> root.import-name-text;
+                            placeholder-text: I18n.profile-name-placeholder;
+                            acc-label: "import-name-input";
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MacaronButton {
+                                text: I18n.btn-paste;
+                                style: 2;
+                                acc-label: "btn-paste-clipboard";
+                                clicked => { root.paste-clipboard-url(); }
+                                IconClipboard {
+                                    size: 15px;
+                                    color: Theme.text-primary;
+                                }
+                            }
+
+                            MacaronButton {
+                                horizontal-stretch: 1;
+                                text: I18n.btn-import-url;
+                                style: 0;
+                                acc-label: "btn-import-url";
+                                clicked => { root.import-url-clicked(root.import-name-text, root.import-url-text); }
+                                IconPlus {
+                                    size: 15px;
+                                    color: Theme.accent-primary-fg;
+                                }
+                            }
+
+                            MacaronButton {
+                                text: I18n.btn-local-yaml;
+                                style: 1;
+                                acc-label: "btn-local-yaml";
+                                clicked => { root.open-local-yaml(); }
+                                IconDocument {
+                                    size: 15px;
+                                    color: Theme.lavender-fg;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Empty State
+                if (root.profiles.length == 0) : MacaronCard {
+                    height: 96px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.profiles-empty;
+                        font-size: 12.5px;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                // Profile Cards List
+                for item in root.profiles : MacaronCard {
+                    selected: item.is-active;
+                    clip: true;
+
+                    if (item.is-active) : Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: 3px;
+                        height: 100%;
+                        background: Theme.mint-fg;
+                    }
+
+                    VerticalLayout {
+                        padding-left: 14px;
+                        padding-right: 12px;
+                        padding-top: 12px;
+                        padding-bottom: 12px;
+                        spacing: 8px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: space-between;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text {
+                                    text: item.name;
+                                    font-size: 14.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: item.meta-text;
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    overflow: elide;
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: end;
+
+                                MacaronBadge {
+                                    text: item.profile-type;
+                                    hue: item.can-refresh ? 1 : 2;
+                                }
+
+                                if (item.is-active) : MacaronBadge {
+                                    text: I18n.label-active;
+                                    hue: 0;
+                                }
+                            }
+                        }
+
+                        if (item.quota-text != "") : VerticalLayout {
+                            spacing: 5px;
+                            Text {
+                                text: item.quota-text;
+                                font-size: 11.5px;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                            if (item.quota-ratio >= 0.0) : Rectangle {
+                                height: 6px;
+                                border-radius: 3px;
+                                background: Theme.border-subtle;
+                                clip: true;
+                                Rectangle {
+                                    x: 0px;
+                                    y: 0px;
+                                    height: 100%;
+                                    width: parent.width * max(0.0, min(1.0, item.quota-ratio));
+                                    border-radius: 3px;
+                                    background: item.quota-ratio > 0.85 ? Theme.sakura-fg : Theme.mint-fg;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: end;
+
+                            if (!item.is-active) : MacaronButton {
+                                text: I18n.btn-activate;
+                                style: 4;
+                                acc-label: "btn-activate-profile:" + item.id;
+                                clicked => { root.activate-profile(item.id); }
+                            }
+
+                            if (item.can-refresh) : MacaronButton {
+                                text: I18n.btn-refresh;
+                                style: 2;
+                                acc-label: "btn-refresh-profile:" + item.id;
+                                clicked => { root.refresh-profile(item.id); }
+                                IconRefresh {
+                                    size: 14px;
+                                    color: Theme.text-primary;
+                                }
+                            }
+
+                            MacaronButton {
+                                text: I18n.btn-delete;
+                                style: 3;
+                                acc-label: "btn-delete-profile:" + item.id;
+                                clicked => { root.delete-profile(item.id); }
+                                IconTrash {
+                                    size: 14px;
+                                    color: Theme.sakura-fg;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Subtab 1: Rules & Route Preview
+        if (root.sub-tab == 1) : Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: rules-col.preferred-height;
+
+            rules-col := VerticalLayout {
+                width: parent.width;
+                spacing: 12px;
+                padding-bottom: 16px;
+
+                // Route Preview Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            IconShield {
+                                size: 16px;
+                                color: Theme.sky-fg;
+                            }
+                            Text {
+                                text: I18n.route-preview-title;
+                                font-size: 13px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            route-host-input := MacaronLineEdit {
+                                horizontal-stretch: 3;
+                                text <=> root.route-host;
+                                placeholder-text: I18n.route-host-placeholder;
+                                acc-label: "route-host-input";
+                                accepted(_) => {
+                                    root.evaluate-route-preview(root.route-host, root.route-port, root.route-is-udp);
+                                }
+                            }
+
+                            route-port-input := MacaronLineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.route-port;
+                                placeholder-text: I18n.route-port-placeholder;
+                                show-clear: false;
+                                acc-label: "route-port-input";
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MacaronChip {
+                                text: root.route-is-udp ? "UDP" : "TCP";
+                                active: true;
+                                hue: root.route-is-udp ? 2 : 1;
+                                acc-label: "btn-route-protocol";
+                                clicked => { root.route-is-udp = !root.route-is-udp; }
+                            }
+
+                            MacaronButton {
+                                horizontal-stretch: 1;
+                                text: I18n.btn-test-route;
+                                style: 0;
+                                acc-label: "btn-test-route";
+                                clicked => {
+                                    root.evaluate-route-preview(root.route-host, root.route-port, root.route-is-udp);
+                                }
+                            }
+                        }
+
+                        // Route Preview Result Chain
+                        if (root.route-preview-has-result) : Rectangle {
+                            border-radius: Theme.radius-pill;
+                            background: Theme.bg-bar;
+                            border-width: 1px;
+                            border-color: Theme.sky-border;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: I18n.label-matched-rule;
+                                        font-size: 11.5px;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                    MacaronBadge {
+                                        text: root.route-matched-badge;
+                                        hue: 1;
+                                    }
+                                }
+
+                                // Visual outbound hop chain: Rule -> Group -> Final Exit
+                                VerticalLayout {
+                                    spacing: 6px;
+                                    for hop in root.route-hops : HorizontalLayout {
+                                        spacing: 6px;
+                                        alignment: start;
+
+                                        MacaronBadge {
+                                            text: hop.hop-type;
+                                            hue: hop.is-last ? 0 : 4;
+                                        }
+
+                                        Text {
+                                            text: hop.name;
+                                            font-size: 12.5px;
+                                            font-weight: hop.is-last ? 700 : 500;
+                                            color: hop.is-last ? Theme.mint-fg : Theme.text-primary;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+
+                                        if (hop.delay-text != "") : MacaronBadge {
+                                            text: hop.delay-text;
+                                            hue: 5;
+                                        }
+
+                                        if (!hop.is-last) : IconChevron {
+                                            size: 14px;
+                                            color: Theme.text-muted;
+                                            expanded: false;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: I18n.label-final-exit;
+                                        font-size: 11.5px;
+                                        color: Theme.text-muted;
+                                        vertical-alignment: center;
+                                    }
+                                    MacaronBadge {
+                                        text: root.route-final-exit;
+                                        hue: 0;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Rules Search Bar
+                HorizontalLayout {
+                    spacing: 8px;
+
+                    rule-search-input := MacaronLineEdit {
+                        horizontal-stretch: 1;
+                        text <=> root.rule-search-query;
+                        placeholder-text: I18n.rule-search-placeholder;
+                        show-search-icon: true;
+                        acc-label: "rule-search-input";
+                        edited(val) => { root.rule-search-changed(val); }
+                    }
+
+                    MacaronBadge {
+                        text: "" + root.rules.length + "/" + root.total-rule-count;
+                        hue: 5;
+                    }
+                }
+
+                if (root.rules.length == 0) : MacaronCard {
+                    height: 84px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.rules-empty;
+                        font-size: 12.5px;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                for rule in root.rules : MacaronCard {
+                    opacity: rule.disabled ? 0.55 : 1.0;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 8px;
+                        alignment: stretch;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 6px;
+                                alignment: start;
+                                Text {
+                                    text: "#" + rule.index;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                MacaronBadge {
+                                    text: rule.rule-type;
+                                    hue: rule.badge-hue;
+                                }
+                            }
+
+                            Text {
+                                text: rule.payload != "" ? rule.payload : "*";
+                                font-size: 13px;
+                                font-weight: 500;
+                                color: Theme.text-primary;
+                                overflow: elide;
+                            }
+                        }
+
+                        MacaronBadge {
+                            text: rule.proxy;
+                            hue: 0;
+                        }
+
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            background: transparent;
+                            accessible-role: switch;
+                            accessible-label: "toggle-rule:" + rule.index;
+                            accessible-checked: !rule.disabled;
+                            accessible-action-default => { root.toggle-rule-disabled(rule.index, !rule.disabled); }
+                            TouchArea {
+                                clicked => { root.toggle-rule-disabled(rule.index, !rule.disabled); }
+                            }
+                            Rectangle {
+                                x: 8px;
+                                y: 12px;
+                                width: 32px;
+                                height: 20px;
+                                border-radius: 10px;
+                                background: rule.disabled ? Theme.border : Theme.mint-fg;
+                                Rectangle {
+                                    x: rule.disabled ? 2px : 14px;
+                                    y: 2px;
+                                    width: 16px;
+                                    height: 16px;
+                                    border-radius: 8px;
+                                    background: Theme.bg-card;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

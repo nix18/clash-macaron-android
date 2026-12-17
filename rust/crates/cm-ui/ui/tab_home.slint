@@ -1,0 +1,559 @@
+// Tab 0: Home Dashboard — Hero VPN Pill, 3-Segment Outbound Mode, Live Traffic & Core RAM, Active Outbound Quick Card
+
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+import { ElementRect } from "models.slint";
+import { MacaronCard, MacaronBadge, MacaronButton } from "components.slint";
+import { IconPower, IconArrowDown, IconArrowUp, IconActivity, IconBolt, IconShield } from "icons.slint";
+
+export component TabHome inherits Rectangle {
+    in property <bool> is-visible: true;
+    in property <int> vpn-state: 0; // 0=Stopped, 1=Connecting, 2=Running, 3=Error
+    in property <string> vpn-error-text: "";
+    in property <string> uptime-text: "00:00:00";
+    in property <string> active-profile-name: "";
+    in property <string> core-version: "";
+    in property <int> outbound-mode: 0; // 0=Rule, 1=Global, 2=Direct
+    in property <string> down-speed-text: "0 B/s";
+    in property <string> up-speed-text: "0 B/s";
+    in property <string> core-ram-text: "0 B";
+    in property <int> active-connection-count: 0;
+    in property <string> primary-group-name: "";
+    in property <string> primary-exit-name: "";
+    in property <string> primary-exit-region: "";
+    in property <string> primary-exit-delay-text: "--";
+    in property <int> primary-exit-delay-tier: 3;
+
+    callback toggle-vpn();
+    callback select-mode(int);
+    callback open-diagnostics();
+    callback auto-select-best(string);
+    callback open-proxies-tab();
+
+    out property <ElementRect> geo-btn-connect: {
+        x: btn-connect.absolute-position.x / 1px,
+        y: btn-connect.absolute-position.y / 1px,
+        width: btn-connect.width / 1px,
+        height: btn-connect.height / 1px,
+        visible: root.is-visible,
+    };
+    out property <ElementRect> geo-btn-mode-rule: {
+        x: btn-mode-rule.absolute-position.x / 1px,
+        y: btn-mode-rule.absolute-position.y / 1px,
+        width: btn-mode-rule.width / 1px,
+        height: btn-mode-rule.height / 1px,
+        visible: root.is-visible,
+    };
+    out property <ElementRect> geo-btn-mode-global: {
+        x: btn-mode-global.absolute-position.x / 1px,
+        y: btn-mode-global.absolute-position.y / 1px,
+        width: btn-mode-global.width / 1px,
+        height: btn-mode-global.height / 1px,
+        visible: root.is-visible,
+    };
+    out property <ElementRect> geo-btn-mode-direct: {
+        x: btn-mode-direct.absolute-position.x / 1px,
+        y: btn-mode-direct.absolute-position.y / 1px,
+        width: btn-mode-direct.width / 1px,
+        height: btn-mode-direct.height / 1px,
+        visible: root.is-visible,
+    };
+
+    background: transparent;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: content.preferred-height;
+
+        content := VerticalLayout {
+            width: parent.width;
+            padding-left: 16px;
+            padding-right: 16px;
+            padding-top: 8px;
+            padding-bottom: 20px;
+            spacing: 14px;
+
+            // Hero 1-Tap Connect Pill
+            btn-connect := Rectangle {
+                min-height: 104px;
+                border-radius: 20px;
+                border-width: 1.5px;
+                background: root.vpn-state == 2 ? Theme.mint-bg
+                    : root.vpn-state == 1 ? Theme.peach-bg
+                    : root.vpn-state == 3 ? Theme.sakura-bg
+                    : Theme.accent-primary-soft;
+                border-color: root.vpn-state == 2 ? Theme.mint-border
+                    : root.vpn-state == 1 ? Theme.peach-border
+                    : root.vpn-state == 3 ? Theme.sakura-border
+                    : Theme.lavender-border;
+                opacity: connect-ta.pressed ? 0.88 : 1.0;
+
+                accessible-role: button;
+                accessible-label: "btn-connect";
+                accessible-action-default => { root.toggle-vpn(); }
+
+                connect-ta := TouchArea {
+                    clicked => { root.toggle-vpn(); }
+                }
+
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 14px;
+                    alignment: stretch;
+
+                    // Power medallion
+                    Rectangle {
+                        width: 58px;
+                        height: 58px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 29px;
+                        background: root.vpn-state == 2 ? Theme.mint-fg
+                            : root.vpn-state == 1 ? Theme.peach-fg
+                            : root.vpn-state == 3 ? Theme.sakura-fg
+                            : Theme.accent-primary;
+
+                        IconPower {
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            size: 28px;
+                            color: root.vpn-state == 0 ? Theme.accent-primary-fg : Theme.bg-card;
+                            stroke-w: 2.3px;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 4px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            Text {
+                                text: root.vpn-state == 2 ? I18n.vpn-running
+                                    : root.vpn-state == 1 ? I18n.vpn-connecting
+                                    : root.vpn-state == 3 ? I18n.vpn-error
+                                    : I18n.vpn-stopped;
+                                font-size: 18px;
+                                font-weight: 700;
+                                color: root.vpn-state == 2 ? Theme.mint-fg
+                                    : root.vpn-state == 1 ? Theme.peach-fg
+                                    : root.vpn-state == 3 ? Theme.sakura-fg
+                                    : Theme.lavender-fg;
+                                vertical-alignment: center;
+                            }
+
+                            if (root.vpn-state == 2) : MacaronBadge {
+                                text: root.uptime-text;
+                                hue: 0;
+                            }
+                        }
+
+                        Text {
+                            text: root.vpn-state == 3 && root.vpn-error-text != ""
+                                ? root.vpn-error-text
+                                : root.vpn-state == 2
+                                    ? I18n.tap-to-disconnect
+                                    : I18n.tap-to-connect;
+                            font-size: 12.5px;
+                            color: Theme.text-secondary;
+                            overflow: elide;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            MacaronBadge {
+                                text: root.active-profile-name != "" ? root.active-profile-name : I18n.no-profile;
+                                hue: root.active-profile-name != "" ? 4 : 5;
+                            }
+
+                            if (root.core-version != "") : MacaronBadge {
+                                text: "Mihomo " + root.core-version;
+                                hue: 1;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3-Segment Outbound Mode Bar (Rule / Global / Direct)
+            MacaronCard {
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 10px;
+
+                    Text {
+                        text: I18n.outbound-mode-title;
+                        font-size: 12px;
+                        font-weight: 600;
+                        color: Theme.text-secondary;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        btn-mode-rule := Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-pill;
+                            border-width: 1.5px;
+                            background: root.outbound-mode == 0 ? Theme.sky-bg : Theme.bg-bar;
+                            border-color: root.outbound-mode == 0 ? Theme.sky-border : Theme.border-subtle;
+                            opacity: rule-ta.pressed ? 0.84 : 1.0;
+
+                            accessible-role: button;
+                            accessible-label: "btn-mode-rule";
+                            accessible-action-default => { root.select-mode(0); }
+
+                            rule-ta := TouchArea {
+                                clicked => { root.select-mode(0); }
+                            }
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.mode-rule;
+                                font-size: 13px;
+                                font-weight: root.outbound-mode == 0 ? 700 : 500;
+                                color: root.outbound-mode == 0 ? Theme.sky-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        btn-mode-global := Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-pill;
+                            border-width: 1.5px;
+                            background: root.outbound-mode == 1 ? Theme.lavender-bg : Theme.bg-bar;
+                            border-color: root.outbound-mode == 1 ? Theme.lavender-border : Theme.border-subtle;
+                            opacity: global-ta.pressed ? 0.84 : 1.0;
+
+                            accessible-role: button;
+                            accessible-label: "btn-mode-global";
+                            accessible-action-default => { root.select-mode(1); }
+
+                            global-ta := TouchArea {
+                                clicked => { root.select-mode(1); }
+                            }
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.mode-global;
+                                font-size: 13px;
+                                font-weight: root.outbound-mode == 1 ? 700 : 500;
+                                color: root.outbound-mode == 1 ? Theme.lavender-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        btn-mode-direct := Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: Theme.tap-min;
+                            border-radius: Theme.radius-pill;
+                            border-width: 1.5px;
+                            background: root.outbound-mode == 2 ? Theme.peach-bg : Theme.bg-bar;
+                            border-color: root.outbound-mode == 2 ? Theme.peach-border : Theme.border-subtle;
+                            opacity: direct-ta.pressed ? 0.84 : 1.0;
+
+                            accessible-role: button;
+                            accessible-label: "btn-mode-direct";
+                            accessible-action-default => { root.select-mode(2); }
+
+                            direct-ta := TouchArea {
+                                clicked => { root.select-mode(2); }
+                            }
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: I18n.mode-direct;
+                                font-size: 13px;
+                                font-weight: root.outbound-mode == 2 ? 700 : 500;
+                                color: root.outbound-mode == 2 ? Theme.peach-fg : Theme.text-secondary;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Live Speed & Core RAM Card (tappable -> Connections & Logs Inspector)
+            MacaronCard {
+                TouchArea {
+                    clicked => { root.open-diagnostics(); }
+                }
+
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            IconActivity {
+                                size: 16px;
+                                color: Theme.accent-primary;
+                            }
+                            Text {
+                                text: I18n.live-telemetry-title;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        MacaronBadge {
+                            text: I18n.label-inspect;
+                            hue: 1;
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        // Download Sky tile
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: 62px;
+                            border-radius: Theme.radius-pill;
+                            background: Theme.sky-bg;
+                            border-width: 1px;
+                            border-color: Theme.sky-border;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    IconArrowDown {
+                                        size: 14px;
+                                        color: Theme.sky-fg;
+                                    }
+                                    Text {
+                                        text: I18n.label-download;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        color: Theme.sky-fg;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.down-speed-text;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: Theme.sky-fg;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        // Upload Mint tile
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: 62px;
+                            border-radius: Theme.radius-pill;
+                            background: Theme.mint-bg;
+                            border-width: 1px;
+                            border-color: Theme.mint-border;
+
+                            VerticalLayout {
+                                padding: 10px;
+                                spacing: 4px;
+
+                                HorizontalLayout {
+                                    spacing: 4px;
+                                    IconArrowUp {
+                                        size: 14px;
+                                        color: Theme.mint-fg;
+                                    }
+                                    Text {
+                                        text: I18n.label-upload;
+                                        font-size: 11px;
+                                        font-weight: 600;
+                                        color: Theme.mint-fg;
+                                    }
+                                }
+
+                                Text {
+                                    text: root.up-speed-text;
+                                    font-size: 16px;
+                                    font-weight: 700;
+                                    color: Theme.mint-fg;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 40px;
+                            border-radius: 10px;
+                            background: Theme.bg-bar;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: space-between;
+                                Text {
+                                    text: I18n.label-core-ram;
+                                    font-size: 12px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: root.core-ram-text;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            height: 40px;
+                            border-radius: 10px;
+                            background: Theme.bg-bar;
+                            border-width: 1px;
+                            border-color: Theme.border-subtle;
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                alignment: space-between;
+                                Text {
+                                    text: I18n.label-connections;
+                                    font-size: 12px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                                Text {
+                                    text: "" + root.active-connection-count;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.lavender-fg;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active Outbound Quick Card
+            MacaronCard {
+                VerticalLayout {
+                    padding: 14px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        alignment: space-between;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            IconShield {
+                                size: 16px;
+                                color: Theme.mint-fg;
+                            }
+                            Text {
+                                text: I18n.active-outbound-title;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if (root.primary-group-name != "") : MacaronBadge {
+                            text: root.primary-group-name;
+                            hue: 4;
+                        }
+                    }
+
+                    if (root.primary-group-name == "") : Text {
+                        text: I18n.no-outbound-yet;
+                        font-size: 13px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    if (root.primary-group-name != "") : HorizontalLayout {
+                        spacing: 10px;
+                        alignment: stretch;
+
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            min-height: 48px;
+                            border-radius: Theme.radius-pill;
+                            background: Theme.bg-card-selected;
+                            border-width: 1px;
+                            border-color: Theme.mint-border;
+
+                            TouchArea {
+                                clicked => { root.open-proxies-tab(); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                alignment: stretch;
+
+                                if (root.primary-exit-region != "") : MacaronBadge {
+                                    text: root.primary-exit-region;
+                                    hue: 1;
+                                }
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    text: root.primary-exit-name;
+                                    font-size: 13.5px;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                MacaronBadge {
+                                    text: root.primary-exit-delay-text;
+                                    hue: Theme.delay-hue(root.primary-exit-delay-tier);
+                                }
+                            }
+                        }
+
+                        MacaronButton {
+                            text: I18n.auto-best;
+                            style: 4;
+                            acc-label: "btn-auto-best";
+                            clicked => { root.auto-select-best(root.primary-group-name); }
+                            IconBolt {
+                                size: 15px;
+                                color: Theme.mint-fg;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,552 @@
+use crate::{I18n, MobileUiHandle, PlatformActions, Theme};
+use cm_core::CoreController;
+use cm_types::{AppLanguage, CoreCommand, InstalledAppInfo};
+use slint::{ComponentHandle, Model};
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{mpsc, Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+fn run_on_slint_test_thread<F: FnOnce() + Send + 'static>(f: F) {
+    type Job = (
+        Box<dyn FnOnce() + Send + 'static>,
+        mpsc::Sender<std::thread::Result<()>>,
+    );
+    static TX: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("cm-ui-slint-test".to_string())
+            .spawn(move || {
+                i_slint_backend_testing::init_integration_test_with_mock_time();
+                while let Ok((job, reply)) = rx.recv() {
+                    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+                    let _ = reply.send(res);
+                }
+            })
+            .expect("spawn slint test thread");
+        tx
+    });
+    let (reply_tx, reply_rx) = mpsc::channel();
+    tx.send((Box::new(f), reply_tx))
+        .expect("send job to slint test thread");
+    if let Err(payload) = reply_rx.recv().expect("receive slint test result") {
+        std::panic::resume_unwind(payload);
+    }
+}
+
+struct MockPlatform {
+    clipboard: parking_lot::Mutex<Option<String>>,
+    yaml_picker_calls: AtomicUsize,
+    load_apps_calls: AtomicUsize,
+    boot_autostart_calls: AtomicUsize,
+    system_bars_dark_calls: parking_lot::Mutex<Vec<bool>>,
+    move_to_back_calls: AtomicUsize,
+}
+
+impl Default for MockPlatform {
+    fn default() -> Self {
+        Self {
+            clipboard: parking_lot::Mutex::new(Some(
+                "https://example.com/macaron-sub.yaml".to_string(),
+            )),
+            yaml_picker_calls: AtomicUsize::new(0),
+            load_apps_calls: AtomicUsize::new(0),
+            boot_autostart_calls: AtomicUsize::new(0),
+            system_bars_dark_calls: parking_lot::Mutex::new(Vec::new()),
+            move_to_back_calls: AtomicUsize::new(0),
+        }
+    }
+}
+
+impl PlatformActions for MockPlatform {
+    fn read_clipboard(&self) -> Option<String> {
+        self.clipboard.lock().clone()
+    }
+    fn write_clipboard(&self, text: &str) -> bool {
+        *self.clipboard.lock() = Some(text.to_string());
+        true
+    }
+    fn open_yaml_picker(&self) {
+        self.yaml_picker_calls.fetch_add(1, Ordering::SeqCst);
+    }
+    fn load_installed_apps(&self) {
+        self.load_apps_calls.fetch_add(1, Ordering::SeqCst);
+    }
+    fn set_boot_auto_start(&self, _enabled: bool) {
+        self.boot_autostart_calls.fetch_add(1, Ordering::SeqCst);
+    }
+    fn set_system_bars_dark(&self, is_dark: bool) {
+        self.system_bars_dark_calls.lock().push(is_dark);
+    }
+    fn move_to_back(&self) {
+        self.move_to_back_calls.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+fn temp_data_dir(tag: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let dir =
+        std::env::temp_dir().join(format!("cm_ui_test_{tag}_{}_{}", std::process::id(), nanos));
+    let _ = fs::remove_dir_all(&dir);
+    dir
+}
+
+#[test]
+fn full_mobile_ui_headless_walkthrough() {
+    run_on_slint_test_thread(|| {
+        full_mobile_ui_headless_walkthrough_inner();
+    });
+}
+
+fn full_mobile_ui_headless_walkthrough_inner() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+    let data_dir = temp_data_dir("walkthrough");
+    let controller = Arc::new(CoreController::new(data_dir.clone(), rt.handle().clone()));
+    let platform = Arc::new(MockPlatform::default());
+
+    let ui = MobileUiHandle::create(
+        Arc::clone(&controller),
+        Arc::clone(&platform) as Arc<dyn PlatformActions>,
+        false,
+        "zh-CN",
+    )
+    .expect("create MobileUiHandle");
+
+    let win = ui.window_weak().upgrade().expect("upgrade MainWindow");
+    win.window().set_size(slint::LogicalSize::new(390.0, 844.0));
+    win.show().expect("show headless window");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+
+    // Verify branding, initial Light Vanilla Oat theme, system bars sync, and zh-CN locale
+    assert!(!win.global::<Theme>().get_is_dark());
+    assert_eq!(*platform.system_bars_dark_calls.lock(), vec![false]);
+    assert_eq!(win.global::<I18n>().get_lang().as_str(), "zh-CN");
+    assert_eq!(win.get_active_tab(), 0);
+
+    // 1. All 4 tab switches via real ElementHandle clicks (Home -> Proxies -> Profiles -> Settings -> Home)
+    let find_by_label = |label: &str| {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&win, label)
+            .next()
+            .unwrap_or_else(|| panic!("expected element with accessible label '{label}'"))
+    };
+
+    find_by_label("tab-proxies").invoke_accessible_default_action();
+    assert_eq!(win.get_active_tab(), 1);
+    find_by_label("tab-profiles").invoke_accessible_default_action();
+    assert_eq!(win.get_active_tab(), 2);
+    find_by_label("tab-settings").invoke_accessible_default_action();
+    assert_eq!(win.get_active_tab(), 3);
+    find_by_label("tab-home").invoke_accessible_default_action();
+    assert_eq!(win.get_active_tab(), 0);
+
+    // 1b. Outbound Mode switches via ElementHandle (Global -> Direct -> Rule)
+    find_by_label("btn-mode-global").invoke_accessible_default_action();
+    assert_eq!(win.get_outbound_mode(), 1);
+    find_by_label("btn-mode-direct").invoke_accessible_default_action();
+    assert_eq!(win.get_outbound_mode(), 2);
+    find_by_label("btn-mode-rule").invoke_accessible_default_action();
+    assert_eq!(win.get_outbound_mode(), 0);
+
+    // 2. Theme toggle (Light -> Dark -> Light) syncs Android system bars & Language cycle
+    find_by_label("btn-theme-toggle").invoke_accessible_default_action();
+    assert!(win.global::<Theme>().get_is_dark());
+    assert_eq!(*platform.system_bars_dark_calls.lock(), vec![false, true]);
+    // Redundant sync with same resolved theme does NOT re-invoke JNI system bar sync
+    ui.sync_from_snapshot();
+    assert_eq!(*platform.system_bars_dark_calls.lock(), vec![false, true]);
+    find_by_label("btn-theme-toggle").invoke_accessible_default_action();
+    assert!(!win.global::<Theme>().get_is_dark());
+    assert_eq!(
+        *platform.system_bars_dark_calls.lock(),
+        vec![false, true, false]
+    );
+    // While explicitly Light, system dark mode flips do not override resolved theme
+    ui.set_system_dark(true);
+    assert!(!win.global::<Theme>().get_is_dark());
+    assert_eq!(
+        *platform.system_bars_dark_calls.lock(),
+        vec![false, true, false]
+    );
+    // Switching back to System theme follows system_dark=true, then restores false
+    win.invoke_set_theme_mode(0);
+    assert!(win.global::<Theme>().get_is_dark());
+    assert_eq!(
+        *platform.system_bars_dark_calls.lock(),
+        vec![false, true, false, true]
+    );
+    ui.set_system_dark(false);
+    assert!(!win.global::<Theme>().get_is_dark());
+    assert_eq!(
+        *platform.system_bars_dark_calls.lock(),
+        vec![false, true, false, true, false]
+    );
+
+    find_by_label("btn-lang-cycle").invoke_accessible_default_action();
+    assert_eq!(win.global::<I18n>().get_lang().as_str(), "en");
+    find_by_label("btn-lang-cycle").invoke_accessible_default_action();
+    assert_eq!(win.global::<I18n>().get_lang().as_str(), "ja");
+    find_by_label("btn-lang-cycle").invoke_accessible_default_action();
+    assert_eq!(win.global::<I18n>().get_lang().as_str(), "zh-CN");
+
+    // 3. Profile YAML import -> offline groups & rules populate immediately; only Group 0 expanded!
+    let sample_yaml = r#"
+proxies:
+  - name: "🇭🇰 Hong Kong IEPL 01"
+    type: ss
+    server: 1.2.3.4
+    port: 443
+    udp: true
+  - name: "🇯🇵 Tokyo Direct 02"
+    type: trojan
+    server: 5.6.7.8
+    port: 443
+proxy-groups:
+  - name: "PROXY"
+    type: select
+    proxies:
+      - "🇭🇰 Hong Kong IEPL 01"
+      - "🇯🇵 Tokyo Direct 02"
+      - DIRECT
+  - name: "Streaming"
+    type: select
+    proxies:
+      - "🇯🇵 Tokyo Direct 02"
+      - "🇭🇰 Hong Kong IEPL 01"
+rules:
+  - DOMAIN-SUFFIX,google.com,PROXY
+  - DOMAIN-SUFFIX,netflix.com,Streaming
+  - MATCH,DIRECT
+"#;
+    controller.dispatch(CoreCommand::ImportProfileYaml {
+        name: "Patisserie Demo".to_string(),
+        yaml: sample_yaml.to_string(),
+    });
+    for _ in 0..60 {
+        if !controller.snapshot_clone().groups.is_empty()
+            && controller.snapshot_clone().active_notice.is_some()
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    ui.sync_from_snapshot();
+
+    assert_eq!(win.get_total_profile_count(), 1);
+    assert_eq!(win.get_total_group_count(), 2);
+    assert_eq!(win.get_total_rule_count(), 3);
+    assert_eq!(win.get_active_profile_name().as_str(), "Patisserie Demo");
+
+    // Check notice banner appeared from import (6s success duration) & test manual dismiss X button!
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_total_ms(), 6_000);
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    assert!(!win.get_notice_visible());
+
+    // Check default-collapsed accordions: Group 0 ("PROXY") expanded, Group 1 ("Streaming") collapsed
+    let rows = win.get_proxy_rows();
+    let headers: Vec<_> = (0..rows.row_count())
+        .filter_map(|i| rows.row_data(i))
+        .filter(|r| r.is_header)
+        .collect();
+    assert_eq!(headers.len(), 2);
+    assert_eq!(headers[0].group_name.as_str(), "PROXY");
+    assert!(headers[0].group_expanded, "first group should be expanded");
+    assert_eq!(headers[1].group_name.as_str(), "Streaming");
+    assert!(
+        !headers[1].group_expanded,
+        "second group should start collapsed"
+    );
+
+    // Expanding Group 1 stays preserved across delay_update_seq bumps (same groups_structure_epoch!)
+    win.invoke_toggle_group_expand("Streaming".into());
+    {
+        let snap_arc = controller.snapshot();
+        let mut snap = snap_arc.write();
+        snap.delay_update_seq = snap.delay_update_seq.saturating_add(1);
+    }
+    ui.sync_from_snapshot();
+    let rows_after_delay = win.get_proxy_rows();
+    let streaming_header = (0..rows_after_delay.row_count())
+        .filter_map(|i| rows_after_delay.row_data(i))
+        .find(|r| r.is_header && r.group_name.as_str() == "Streaming")
+        .expect("Streaming header present");
+    assert!(
+        streaming_header.group_expanded,
+        "manual expand state must survive delay_update_seq updates"
+    );
+
+    // 4. Proxy search with bilingual alias ("香港" matches "🇭🇰 Hong Kong IEPL 01"!) & node selection
+    find_by_label("tab-proxies").invoke_accessible_default_action();
+    win.invoke_proxy_search_changed("香港".into());
+    let filtered_rows = win.get_proxy_rows();
+    let matched_nodes: Vec<_> = (0..filtered_rows.row_count())
+        .filter_map(|i| filtered_rows.row_data(i))
+        .filter(|r| !r.is_header)
+        .collect();
+    assert!(!matched_nodes.is_empty());
+    assert!(matched_nodes
+        .iter()
+        .all(|n| n.region_badge.as_str() == "HK" && n.node_display_name.contains("Hong Kong")));
+
+    // Clear search and select Tokyo node in PROXY
+    win.invoke_proxy_search_changed("".into());
+    win.invoke_select_proxy("PROXY".into(), "🇯🇵 Tokyo Direct 02".into());
+    for _ in 0..40 {
+        if controller.snapshot_clone().groups[0].now == "🇯🇵 Tokyo Direct 02" {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui.sync_from_snapshot();
+    assert_eq!(win.get_primary_exit_region().as_str(), "JP");
+    assert_eq!(win.get_primary_exit_name().as_str(), "Tokyo Direct 02");
+
+    // 5. Route preview evaluation (www.google.com:443 TCP -> matched rule + final exit!)
+    find_by_label("tab-profiles").invoke_accessible_default_action();
+    win.set_profiles_sub_tab(1);
+    win.invoke_evaluate_route_preview("www.google.com".into(), "443".into(), false);
+    for _ in 0..40 {
+        if controller.snapshot_clone().route_preview.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui.sync_from_snapshot();
+    assert!(win.get_route_preview_has_result());
+    assert!(win.get_route_matched_badge().contains("DOMAIN-SUFFIX"));
+    assert!(win.get_route_matched_badge().contains("google.com"));
+    assert_eq!(win.get_route_final_exit().as_str(), "JP · Tokyo Direct 02");
+
+    // 6. Per-App Proxy mode toggle + 500-app list search filter
+    find_by_label("tab-settings").invoke_accessible_default_action();
+    find_by_label("btn-per-app-allow").invoke_accessible_default_action();
+    assert_eq!(win.get_per_app_mode(), 1);
+
+    let mut apps = Vec::with_capacity(500);
+    for i in 0..500 {
+        let is_sys = i % 5 == 0;
+        let (pkg, label) = if i == 321 {
+            ("org.telegram.messenger".to_string(), "Telegram".to_string())
+        } else {
+            (
+                format!("com.macaron.app{i:03}"),
+                format!("Macaron App {i:03}"),
+            )
+        };
+        apps.push(InstalledAppInfo::from_package_and_label(pkg, label, is_sys));
+    }
+    controller.set_installed_apps(apps);
+    ui.sync_from_snapshot();
+    assert_eq!(win.get_installed_app_count(), 500);
+    // System apps hidden by default -> 400 non-system apps
+    assert_eq!(win.get_installed_apps().row_count(), 400);
+
+    // Open Per-App overlay & filter by "tele"
+    find_by_label("btn-open-per-app-picker").invoke_accessible_default_action();
+    assert!(win.get_per_app_overlay_open());
+    win.invoke_app_search_changed("tele".into());
+    assert_eq!(win.get_installed_apps().row_count(), 1);
+    assert_eq!(
+        win.get_installed_apps()
+            .row_data(0)
+            .unwrap()
+            .package_name
+            .as_str(),
+        "org.telegram.messenger"
+    );
+    win.invoke_toggle_app_package("org.telegram.messenger".into());
+    assert_eq!(win.get_per_app_selected_count(), 1);
+
+    // 7. Notice auto-dismiss settle via bounded 100ms Timer (6s info notice + 12s error duration check)
+    win.set_per_app_overlay_open(false);
+    win.invoke_paste_clipboard_url();
+    assert_eq!(
+        win.get_import_url_text().as_str(),
+        "https://example.com/macaron-sub.yaml"
+    );
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_total_ms(), 6_000);
+    // Mid-countdown at 3s: still visible and progressing
+    for _ in 0..30 {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+    }
+    assert!(win.get_notice_visible());
+    assert!(win.get_notice_elapsed_ms() >= 2_500);
+    // Remaining 3.5s: timer auto-dismisses notice and stops at 0 Hz
+    for _ in 0..35 {
+        i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(100));
+    }
+    assert!(
+        !win.get_notice_visible(),
+        "notice banner should auto-dismiss after 6s"
+    );
+
+    // Invalid mixed port triggers 12s error notice
+    win.invoke_set_mixed_port("80".into());
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_total_ms(), 12_000);
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    assert!(!win.get_notice_visible());
+
+    // 8. 200ms Back debounce: Overlay -> Settings -> Home, rapid duplicate ignored, >200ms on Home calls move_to_back
+    win.set_active_tab(3);
+    win.set_diagnostics_overlay_open(true);
+    assert!(ui.handle_back_pressed(), "back closes open overlay first");
+    assert!(!win.get_diagnostics_overlay_open());
+    assert_eq!(win.get_active_tab(), 3);
+
+    std::thread::sleep(Duration::from_millis(220));
+    assert!(
+        ui.handle_back_pressed(),
+        "back from Settings returns to Home"
+    );
+    assert_eq!(win.get_active_tab(), 0);
+    assert_eq!(platform.move_to_back_calls.load(Ordering::SeqCst), 0);
+
+    // Immediate duplicate within 200ms must be ignored!
+    assert!(
+        !ui.handle_back_pressed(),
+        "duplicate back press within 200ms must be debounced"
+    );
+    assert_eq!(platform.move_to_back_calls.load(Ordering::SeqCst), 0);
+
+    // Wait > 200ms and press Back on root Home -> calls platform.move_to_back()
+    std::thread::sleep(Duration::from_millis(220));
+    assert!(!ui.handle_back_pressed());
+    assert_eq!(platform.move_to_back_calls.load(Ordering::SeqCst), 1);
+
+    // 9. Read-only live geometry probe JSON validation
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(16));
+    let geo_raw = ui.export_geometry_json();
+    let geo: serde_json::Value = serde_json::from_str(&geo_raw).expect("valid geometry JSON");
+    assert!(geo["window_width_px"].as_f64().unwrap_or(0.0) > 300.0);
+    assert!(geo["window_height_px"].as_f64().unwrap_or(0.0) > 700.0);
+    assert_eq!(geo["active_tab"].as_i64(), Some(0));
+    assert_eq!(geo["profile_count"].as_i64(), Some(1));
+    assert_eq!(geo["group_count"].as_i64(), Some(2));
+    assert_eq!(geo["rule_count"].as_i64(), Some(3));
+    for key in [
+        "tab_home",
+        "tab_proxies",
+        "tab_profiles",
+        "tab_settings",
+        "btn_connect",
+        "btn_mode_rule",
+        "btn_mode_global",
+        "btn_mode_direct",
+        "btn_theme_toggle",
+        "btn_lang_cycle",
+    ] {
+        let elem = &geo["elements"][key];
+        assert!(
+            elem["width"].as_f64().unwrap_or(0.0) >= 44.0,
+            "control '{key}' width should be >= 44px, got {elem}"
+        );
+        assert!(
+            elem["height"].as_f64().unwrap_or(0.0) >= 44.0,
+            "control '{key}' height should be >= 44px, got {elem}"
+        );
+        assert_eq!(
+            elem["visible"].as_bool(),
+            Some(true),
+            "control '{key}' should be visible on Home"
+        );
+    }
+
+    controller.shutdown();
+    let _ = fs::remove_dir_all(&data_dir);
+}
+
+#[test]
+fn persisted_language_in_config_yaml_is_preserved_across_launch_locale() {
+    run_on_slint_test_thread(|| {
+        persisted_language_in_config_yaml_is_preserved_across_launch_locale_inner();
+    });
+}
+
+fn persisted_language_in_config_yaml_is_preserved_across_launch_locale_inner() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+
+    // 1. Existing config.yaml with language: ja must NOT be overwritten by system en-US locale
+    let persisted_dir = temp_data_dir("persisted_lang");
+    fs::create_dir_all(&persisted_dir).expect("create persisted dir");
+    fs::write(persisted_dir.join("config.yaml"), "language: ja\n").expect("write config.yaml");
+
+    let controller = Arc::new(CoreController::new(
+        persisted_dir.clone(),
+        rt.handle().clone(),
+    ));
+    assert!(controller.has_persisted_config());
+    assert_eq!(
+        controller.snapshot_clone().app_config.language,
+        AppLanguage::Ja
+    );
+
+    let platform = Arc::new(MockPlatform::default());
+    let ui = MobileUiHandle::create(
+        Arc::clone(&controller),
+        Arc::clone(&platform) as Arc<dyn PlatformActions>,
+        false,
+        "en-US",
+    )
+    .expect("create MobileUiHandle with persisted config");
+
+    let win = ui.window_weak().upgrade().expect("upgrade MainWindow");
+    assert_eq!(win.global::<I18n>().get_lang().as_str(), "ja");
+    assert_eq!(
+        controller.snapshot_clone().app_config.language,
+        AppLanguage::Ja
+    );
+
+    controller.shutdown();
+    let _ = fs::remove_dir_all(&persisted_dir);
+
+    // 2. First launch (no config.yaml yet) applies initial system locale en-US and persists it
+    let fresh_dir = temp_data_dir("fresh_lang");
+    let fresh_ctrl = Arc::new(CoreController::new(fresh_dir.clone(), rt.handle().clone()));
+    assert!(!fresh_ctrl.has_persisted_config());
+
+    let fresh_ui = MobileUiHandle::create(
+        Arc::clone(&fresh_ctrl),
+        Arc::clone(&platform) as Arc<dyn PlatformActions>,
+        false,
+        "en-US",
+    )
+    .expect("create MobileUiHandle on first launch");
+
+    let fresh_win = fresh_ui
+        .window_weak()
+        .upgrade()
+        .expect("upgrade fresh MainWindow");
+    assert_eq!(fresh_win.global::<I18n>().get_lang().as_str(), "en");
+
+    for _ in 0..40 {
+        if fresh_ctrl.snapshot_clone().app_config.language == AppLanguage::En {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        fresh_ctrl.snapshot_clone().app_config.language,
+        AppLanguage::En
+    );
+    let saved_yaml = fs::read_to_string(fresh_dir.join("config.yaml")).expect("read saved config");
+    assert!(
+        saved_yaml.contains("language: en"),
+        "expected persisted language: en, got:\n{saved_yaml}"
+    );
+
+    fresh_ctrl.shutdown();
+    let _ = fs::remove_dir_all(&fresh_dir);
+}

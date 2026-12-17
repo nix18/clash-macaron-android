@@ -1,0 +1,216 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  ANDROID_NDK_VERSION: "28.0.12433566"
+
+jobs:
+  rust-host-and-font:
+    name: Rust Host Tests, Slint UI & Font Coverage
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system packages (fonttools & build helpers)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-fonttools pkg-config clang libclang-dev
+
+      - name: Setup Rust toolchain & Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: aarch64-linux-android, x86_64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install cargo-ndk via cargo-binstall
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall,cargo-ndk
+
+      - name: Check formatting
+        working-directory: rust
+        run: cargo fmt --all -- --check
+
+      - name: Clippy workspace lint
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit & headless Slint UI tests
+        working-directory: rust
+        run: cargo test --workspace -- --nocapture
+
+      - name: Verify 100% SIL-OFL font glyph coverage
+        run: python3 scripts/subset_font.py --verify-coverage
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK & NDK for cross-compile check
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 35, Build-Tools 35 & NDK ${{ env.ANDROID_NDK_VERSION }}
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Android cross-compile check (arm64-v8a & x86_64, default release & ci-walkthrough)
+        working-directory: rust
+        run: |
+          cargo ndk -t arm64-v8a -t x86_64 --platform 26 check -p cm-android --release
+          cargo ndk -t arm64-v8a -t x86_64 --platform 26 check -p cm-android --release --features ci-walkthrough
+
+  android-build-and-walkthrough:
+    name: Android Build, 16KB ELF & KVM Emulator Walkthrough
+    runs-on: ubuntu-latest
+    needs: rust-host-and-font
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Pillow, clang & unzip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-pil unzip clang libclang-dev
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Go 1.23
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache: false
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: ${{ runner.os }}-go-${{ hashFiles('core-go/go.mod') }}
+          restore-keys: |
+            ${{ runner.os }}-go-
+
+      - name: Setup Rust toolchain & x86_64-linux-android target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall,cargo-ndk
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK Platform 35, Build-Tools 35 & NDK ${{ env.ANDROID_NDK_VERSION }}
+        run: |
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager --install \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;${ANDROID_NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=${ANDROID_HOME}/ndk/${ANDROID_NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Build Go Mihomo c-shared libclash.so (x86_64, 16KB ELF)
+        working-directory: core-go
+        run: |
+          go mod tidy
+          go test ./...
+          mkdir -p ../android/app/src/main/jniLibs/x86_64
+          CC="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin/x86_64-linux-android26-clang" \
+          CGO_ENABLED=1 \
+          GOOS=android \
+          GOARCH=amd64 \
+          CGO_LDFLAGS="-Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384" \
+          go build -buildmode=c-shared -tags "with_gvisor,cmfa" -trimpath \
+            -ldflags="-s -w -X github.com/metacubex/mihomo/constant.Version=v1.19.35" \
+            -o ../android/app/src/main/jniLibs/x86_64/libclash.so .
+          rm -f ../android/app/src/main/jniLibs/x86_64/libclash.h
+
+      - name: Build Rust Slint UI & JNI libclash_macaron.so (x86_64, ci-walkthrough)
+        working-directory: rust
+        run: |
+          cargo ndk -t x86_64 --platform 26 \
+            -o ../android/app/src/main/jniLibs \
+            build -p cm-android --release --features ci-walkthrough
+
+      - name: Setup Gradle 8.11.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Assemble x86_64 debug APK
+        working-directory: android
+        run: |
+          gradle assembleDebug -PabiFilter=x86_64 --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/app-x86_64-debug.apk
+
+      - name: Verify 16KB ELF alignment on all packaged .so libraries
+        run: |
+          bash scripts/verify_elf_16kb.sh android/app/build/outputs/apk/debug/app-x86_64-debug.apk
+
+      - name: Enable KVM permissions
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Boot Android API 34 x86_64 KVM Emulator & Run Zero-Cheat Walkthrough
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          disable-animations: true
+          script: |
+            python3 scripts/ci_walkthrough.py \
+              --apk android/app/build/outputs/apk/debug/app-x86_64-debug.apk \
+              --out ci-artifacts
+
+      - name: Upload walkthrough screenshots & diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-walkthrough-artifacts
+          path: |
+            ci-artifacts/
+          retention-days: 14
+          if-no-files-found: warn

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Clash Macaron Android</string>
+    <string name="vpn_channel_name">VPN サービス</string>
+    <string name="vpn_channel_desc">Clash Macaron Android VPN の稼働中に表示される常駐通知</string>
+    <string name="vpn_status_connecting">接続中…</string>
+    <string name="vpn_status_connected">接続済み</string>
+    <string name="vpn_status_stopped">未接続</string>
+    <string name="vpn_action_stop">停止</string>
+</resources>

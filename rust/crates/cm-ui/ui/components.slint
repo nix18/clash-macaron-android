@@ -1,0 +1,383 @@
+// Reusable Soft Macaron mobile primitives (all interactive tap targets >= 44px)
+
+import { Theme } from "theme.slint";
+import { ElementRect } from "models.slint";
+import { IconClose, IconInfo, IconSearch } from "icons.slint";
+
+export component MacaronCard inherits Rectangle {
+    in property <bool> selected: false;
+    border-radius: Theme.radius-card;
+    background: selected ? Theme.bg-card-selected : Theme.bg-card;
+    border-width: 1px;
+    border-color: selected ? Theme.mint-border : Theme.border-subtle;
+}
+
+export component MacaronBadge inherits Rectangle {
+    in property <string> text;
+    in property <int> hue: 1; // 0=Mint, 1=Sky, 2=Peach, 3=Sakura, 4=Lavender, 5=Muted
+    in property <length> font-size: 11px;
+
+    height: 24px;
+    border-radius: 8px;
+    background: Theme.hue-bg(hue);
+    border-width: 1px;
+    border-color: Theme.hue-border(hue);
+    horizontal-stretch: 0;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+        Text {
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: 600;
+            color: Theme.hue-fg(root.hue);
+            vertical-alignment: center;
+        }
+    }
+}
+
+export component MacaronButton inherits Rectangle {
+    in property <string> text;
+    in property <int> style: 0; // 0=Primary, 1=Tonal, 2=Outline, 3=Danger, 4=Mint
+    in property <bool> enabled: true;
+    in property <string> acc-label: "";
+    callback clicked();
+
+    min-height: Theme.tap-min;
+    border-radius: Theme.radius-pill;
+    border-width: 1px;
+    opacity: enabled ? (ta.pressed ? 0.84 : 1.0) : 0.48;
+    background: style == 0 ? Theme.accent-primary
+        : style == 1 ? Theme.accent-primary-soft
+        : style == 3 ? Theme.sakura-bg
+        : style == 4 ? Theme.mint-bg
+        : Theme.bg-card;
+    border-color: style == 0 ? Theme.accent-primary
+        : style == 1 ? Theme.lavender-border
+        : style == 3 ? Theme.sakura-border
+        : style == 4 ? Theme.mint-border
+        : Theme.border;
+
+    accessible-role: button;
+    accessible-label: root.acc-label != "" ? root.acc-label : root.text;
+    accessible-action-default => {
+        if (root.enabled) {
+            root.clicked();
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 6px;
+        alignment: center;
+        @children
+        if (root.text != "") : Text {
+            text: root.text;
+            font-size: 13px;
+            font-weight: 600;
+            color: root.style == 0 ? Theme.accent-primary-fg
+                : root.style == 1 ? Theme.lavender-fg
+                : root.style == 3 ? Theme.sakura-fg
+                : root.style == 4 ? Theme.mint-fg
+                : Theme.text-primary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component MacaronChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> active: false;
+    in property <int> hue: 4; // semantic color when active
+    in property <string> acc-label: "";
+    callback clicked();
+
+    min-height: Theme.tap-min;
+    border-radius: Theme.radius-chip;
+    border-width: 1px;
+    background: active ? Theme.hue-bg(hue) : Theme.bg-card;
+    border-color: active ? Theme.hue-border(hue) : Theme.border-subtle;
+    opacity: ta.pressed ? 0.84 : 1.0;
+
+    accessible-role: button;
+    accessible-label: root.acc-label != "" ? root.acc-label : root.text;
+    accessible-action-default => { root.clicked(); }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        spacing: 5px;
+        @children
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: root.active ? 700 : 500;
+            color: root.active ? Theme.hue-fg(root.hue) : Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+export component MacaronSwitch inherits Rectangle {
+    in property <bool> checked: false;
+    in property <string> acc-label: "";
+    callback toggled(bool);
+
+    width: 52px;
+    height: Theme.tap-min;
+    background: transparent;
+
+    accessible-role: switch;
+    accessible-label: root.acc-label;
+    accessible-checked: root.checked;
+    accessible-action-default => { root.toggled(!root.checked); }
+
+    TouchArea {
+        clicked => { root.toggled(!root.checked); }
+    }
+
+    track := Rectangle {
+        x: 2px;
+        y: (parent.height - self.height) / 2;
+        width: 48px;
+        height: 28px;
+        border-radius: 14px;
+        background: root.checked ? Theme.mint-fg : Theme.border;
+        border-width: 1px;
+        border-color: root.checked ? Theme.mint-border : Theme.border;
+
+        thumb := Rectangle {
+            x: root.checked ? 22px : 3px;
+            y: 3px;
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            background: Theme.bg-card;
+            animate x { duration: Theme.reduce-animations ? 0ms : 140ms; easing: ease-out; }
+        }
+    }
+}
+
+export component MacaronLineEdit inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder-text: "";
+    in property <bool> show-search-icon: false;
+    in property <bool> show-clear: true;
+    in property <string> acc-label: "";
+    callback edited(string);
+    callback accepted(string);
+
+    min-height: Theme.tap-min;
+    border-radius: Theme.radius-pill;
+    background: Theme.bg-input;
+    border-width: input.has-focus ? 1.5px : 1px;
+    border-color: input.has-focus ? Theme.accent-primary : Theme.border;
+
+    accessible-role: text-input;
+    accessible-label: root.acc-label != "" ? root.acc-label : root.placeholder-text;
+    accessible-value: root.text;
+    accessible-action-set-value(val) => {
+        root.text = val;
+        root.edited(val);
+    }
+
+    TouchArea {
+        clicked => { input.focus(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 8px;
+        alignment: stretch;
+
+        if (root.show-search-icon) : Rectangle {
+            width: 18px;
+            background: transparent;
+            IconSearch {
+                x: 0px;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                color: Theme.text-muted;
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            background: transparent;
+            clip: true;
+
+            if (root.text == "") : Text {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                text: root.placeholder-text;
+                font-size: 13px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+
+            input := TextInput {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                accessible-role: none;
+                text <=> root.text;
+                font-size: 13px;
+                color: Theme.text-primary;
+                selection-background-color: Theme.accent-primary-soft;
+                selection-foreground-color: Theme.text-primary;
+                vertical-alignment: center;
+                single-line: true;
+                edited => { root.edited(self.text); }
+                accepted => { root.accepted(self.text); }
+            }
+        }
+
+        if (root.show-clear && root.text != "") : Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 18px;
+            background: clear-ta.pressed ? Theme.border-subtle : transparent;
+
+            clear-ta := TouchArea {
+                clicked => {
+                    root.text = "";
+                    root.edited("");
+                }
+            }
+
+            IconClose {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 15px;
+                color: Theme.text-muted;
+            }
+        }
+    }
+}
+
+export component NoticeBannerView inherits Rectangle {
+    in property <bool> notice-visible: false;
+    in property <int> tone: 0; // 0=Info, 1=Success, 2=Warning, 3=Error
+    in property <string> message: "";
+    in property <float> remaining-ratio: 1.0;
+    callback dismiss-clicked();
+
+    property <int> sem-hue: Theme.notice-hue(tone);
+
+    out property <ElementRect> geo-btn-dismiss: {
+        x: btn-dismiss-notice.absolute-position.x / 1px,
+        y: btn-dismiss-notice.absolute-position.y / 1px,
+        width: btn-dismiss-notice.width / 1px,
+        height: btn-dismiss-notice.height / 1px,
+        visible: root.notice-visible,
+    };
+
+    height: notice-visible ? banner-card.preferred-height : 0px;
+    visible: notice-visible;
+    clip: true;
+    background: transparent;
+
+    banner-card := Rectangle {
+        width: 100%;
+        border-radius: Theme.radius-pill;
+        background: Theme.hue-bg(root.sem-hue);
+        border-width: 1px;
+        border-color: Theme.hue-border(root.sem-hue);
+        clip: true;
+
+        VerticalLayout {
+            padding: 0px;
+            spacing: 0px;
+
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 4px;
+                padding-top: 6px;
+                padding-bottom: 6px;
+                spacing: 10px;
+                alignment: stretch;
+
+                Rectangle {
+                    width: 20px;
+                    background: transparent;
+                    IconInfo {
+                        x: 0px;
+                        y: (parent.height - self.height) / 2;
+                        size: 18px;
+                        color: Theme.hue-fg(root.sem-hue);
+                    }
+                }
+
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.message;
+                    font-size: 12.5px;
+                    font-weight: 500;
+                    color: Theme.hue-fg(root.sem-hue);
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+
+                btn-dismiss-notice := Rectangle {
+                    width: Theme.tap-min;
+                    height: Theme.tap-min;
+                    border-radius: 10px;
+                    background: dismiss-ta.pressed ? Theme.hue-border(root.sem-hue) : transparent;
+
+                    accessible-role: button;
+                    accessible-label: "btn-dismiss-notice";
+                    accessible-action-default => { root.dismiss-clicked(); }
+
+                    dismiss-ta := TouchArea {
+                        clicked => { root.dismiss-clicked(); }
+                    }
+
+                    IconClose {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 16px;
+                        color: Theme.hue-fg(root.sem-hue);
+                    }
+                }
+            }
+
+            // 2px bottom auto-dismiss countdown hairline
+            Rectangle {
+                height: 2px;
+                width: 100%;
+                background: transparent;
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    height: 2px;
+                    width: parent.width * max(0.0, min(1.0, root.remaining-ratio));
+                    background: Theme.hue-fg(root.sem-hue);
+                }
+            }
+        }
+    }
+}

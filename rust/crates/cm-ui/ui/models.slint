@@ -1,0 +1,83 @@
+// Slint data transfer structs shared between UI views and Rust bridge
+
+export struct ElementRect {
+    x: float,
+    y: float,
+    width: float,
+    height: float,
+    visible: bool,
+}
+
+export struct ProxyRowItem {
+    is-header: bool,
+    group-name: string,
+    group-type: string,
+    group-now: string,
+    group-expanded: bool,
+    group-testing: bool,
+    group-progress-text: string,
+    group-node-count: int,
+    node-name: string,
+    node-display-name: string,
+    region-badge: string,
+    protocol-tag: string,
+    udp: bool,
+    delay-text: string,
+    delay-tier: int,
+    is-selected: bool,
+    alive: bool,
+}
+
+export struct ProfileRowItem {
+    id: string,
+    name: string,
+    profile-type: string,
+    url: string,
+    is-active: bool,
+    meta-text: string,
+    quota-text: string,
+    quota-ratio: float,
+    can-refresh: bool,
+}
+
+export struct RuleRowItem {
+    index: int,
+    rule-type: string,
+    payload: string,
+    proxy: string,
+    disabled: bool,
+    hit-count: int,
+    badge-hue: int,
+}
+
+export struct RouteHopItem {
+    name: string,
+    hop-type: string,
+    delay-text: string,
+    is-last: bool,
+}
+
+export struct InstalledAppRowItem {
+    package-name: string,
+    label: string,
+    monogram: string,
+    hue-index: int,
+    is-system: bool,
+    selected: bool,
+}
+
+export struct ConnectionRowItem {
+    id: string,
+    target: string,
+    meta: string,
+    chain: string,
+    traffic: string,
+    closed: bool,
+}
+
+export struct LogRowItem {
+    time: string,
+    level: string,
+    level-code: int,
+    payload: string,
+}

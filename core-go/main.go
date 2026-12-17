@@ -1,0 +1,395 @@
+//go:build android
+
+package main
+
+/*
+#cgo android LDFLAGS: -Wl,-z,max-page-size=16384
+#include <stdlib.h>
+#include "jni_bridge.h"
+*/
+import "C"
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/process"
+	"github.com/metacubex/mihomo/config"
+	"github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/dns"
+	"github.com/metacubex/mihomo/hub"
+	"github.com/metacubex/mihomo/hub/executor"
+	"github.com/metacubex/mihomo/hub/route"
+	"github.com/metacubex/mihomo/listener"
+	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	"golang.org/x/sync/semaphore"
+)
+
+const (
+	goMemLimitBytes       = 48 << 20
+	goGCPercent           = 25
+	maxCallbackConcurrent = 4
+)
+
+var (
+	errTooManyOpenFiles = errors.New("open file descriptor limit guard (75% RLIMIT_NOFILE) reached")
+
+	hooksOnce sync.Once
+	tunMu     sync.Mutex
+	activeTun atomic.Pointer[runningTun]
+
+	udsMu               sync.Mutex
+	activeUdsGateway    *authUdsGateway
+	activeInnerSockPath string
+)
+
+type runningTun struct {
+	closer io.Closer
+	handle unsafe.Pointer
+	closed bool
+	limit  *semaphore.Weighted
+}
+
+func (t *runningTun) socketHook(network, _ string, conn syscall.RawConn) error {
+	if strings.HasPrefix(network, "unix") {
+		return nil
+	}
+	if !allowNewConnection() {
+		return errTooManyOpenFiles
+	}
+	if err := t.limit.Acquire(context.Background(), 1); err != nil {
+		return err
+	}
+	defer t.limit.Release(1)
+
+	if t.closed {
+		return errors.New("tun stopped")
+	}
+
+	var protectErr error
+	ctrlErr := conn.Control(func(fd uintptr) {
+		if C.jni_protect_socket(t.handle, C.int(fd)) == 0 {
+			protectErr = errors.New("VpnService.protect returned false")
+		}
+	})
+	if ctrlErr != nil {
+		return ctrlErr
+	}
+	return protectErr
+}
+
+func (t *runningTun) resolvePackageName(metadata *constant.Metadata) (string, error) {
+	if metadata == nil || !metadata.SrcIP.IsValid() || !metadata.DstIP.IsValid() {
+		return "", process.ErrNotFound
+	}
+
+	var proto C.int
+	switch metadata.NetWork {
+	case constant.TCP:
+		proto = syscall.IPPROTO_TCP
+	case constant.UDP:
+		proto = syscall.IPPROTO_UDP
+	default:
+		return "", process.ErrInvalidNetwork
+	}
+
+	if err := t.limit.Acquire(context.Background(), 1); err != nil {
+		return "", err
+	}
+	defer t.limit.Release(1)
+
+	if t.closed {
+		return "", process.ErrNotFound
+	}
+
+	cSrc := C.CString(metadata.SrcIP.Unmap().String())
+	cDst := C.CString(metadata.DstIP.Unmap().String())
+	defer C.free(unsafe.Pointer(cSrc))
+	defer C.free(unsafe.Pointer(cDst))
+
+	cPkg := C.jni_resolve_process_name(
+		t.handle,
+		proto,
+		cSrc,
+		C.int(metadata.SrcPort),
+		cDst,
+		C.int(metadata.DstPort),
+	)
+	if cPkg == nil {
+		return "", process.ErrNotFound
+	}
+	pkg := C.GoString(cPkg)
+	C.free(unsafe.Pointer(cPkg))
+	if pkg == "" {
+		return "", process.ErrNotFound
+	}
+	return pkg, nil
+}
+
+// installStaticHooks registers process-wide Mihomo socket and package-name hooks
+// exactly once so Mihomo dialers/tunnel workers never race with TUN start/stop.
+func installStaticHooks() {
+	hooksOnce.Do(func() {
+		dialer.DefaultSocketHook = func(network, address string, conn syscall.RawConn) error {
+			if rt := activeTun.Load(); rt != nil {
+				return rt.socketHook(network, address, conn)
+			}
+			return nil
+		}
+		process.DefaultPackageNameResolver = func(metadata *constant.Metadata) (string, error) {
+			if rt := activeTun.Load(); rt != nil {
+				return rt.resolvePackageName(metadata)
+			}
+			return "", process.ErrNotFound
+		}
+	})
+}
+
+func (t *runningTun) close() {
+	_ = t.limit.Acquire(context.Background(), maxCallbackConcurrent)
+	defer t.limit.Release(maxCallbackConcurrent)
+
+	t.closed = true
+
+	if t.closer != nil {
+		_ = t.closer.Close()
+		t.closer = nil
+	}
+
+	if t.handle != nil {
+		C.jni_delete_global_ref(t.handle)
+		t.handle = nil
+	}
+}
+
+func stopTunLocked() {
+	if rt := activeTun.Swap(nil); rt != nil {
+		rt.close()
+	}
+}
+
+func stopUdsGatewayLocked() {
+	if activeUdsGateway != nil {
+		_ = activeUdsGateway.Close()
+		activeUdsGateway = nil
+	}
+	if activeInnerSockPath != "" {
+		_ = os.Remove(activeInnerSockPath)
+		activeInnerSockPath = ""
+	}
+}
+
+//export goInit
+func goInit(cHomeDir *C.char) *C.char {
+	homeDir := strings.TrimSpace(C.GoString(cHomeDir))
+	if homeDir == "" {
+		return C.CString("homeDir is empty")
+	}
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		return C.CString(fmt.Sprintf("mkdir homeDir failed: %v", err))
+	}
+
+	constant.SetHomeDir(homeDir)
+	debug.SetMemoryLimit(goMemLimitBytes)
+	debug.SetGCPercent(goGCPercent)
+	initFdLimit()
+	installStaticHooks()
+
+	return C.CString("")
+}
+
+//export goStartCore
+func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.char, cSecret *C.char) *C.char {
+	var configBytes []byte
+	if configData != nil && configLen > 0 {
+		configBytes = C.GoBytes(configData, configLen)
+	}
+	sockPath := strings.TrimSpace(C.GoString(cUnixSockPath))
+	secret := C.GoString(cSecret)
+
+	udsMu.Lock()
+	defer udsMu.Unlock()
+
+	stopUdsGatewayLocked()
+
+	var innerSockPath string
+	if sockPath != "" {
+		sockDir := filepath.Dir(sockPath)
+		if err := os.MkdirAll(sockDir, 0o700); err != nil {
+			return C.CString(fmt.Sprintf("mkdir unix socket dir failed: %v", err))
+		}
+		_ = os.Chmod(sockDir, 0o700)
+		innerSockPath = filepath.Join(sockDir, ".mihomo-inner.sock")
+		_ = os.Remove(sockPath)
+		_ = os.Remove(innerSockPath)
+	}
+
+	opts := []hub.Option{
+		hub.WithExternalController(""),
+		hub.WithExternalControllerUnix(innerSockPath),
+		hub.WithSecret(secret),
+		func(cfg *config.Config) {
+			// Android TUN is attached via VpnService fd in nativeStartTun, not root /dev/net/tun.
+			cfg.General.Tun.Enable = false
+			// Disable all other controller endpoints and external UI hooks so
+			// the authenticated UDS gateway is the sole control plane.
+			cfg.Controller.ExternalControllerTLS = ""
+			cfg.Controller.ExternalControllerPipe = ""
+			cfg.Controller.ExternalDohServer = ""
+			cfg.Controller.ExternalUI = ""
+			cfg.Controller.ExternalUIURL = ""
+			cfg.Controller.ExternalUIName = ""
+		},
+	}
+
+	if err := hub.Parse(configBytes, opts...); err != nil {
+		if innerSockPath != "" {
+			_ = os.Remove(innerSockPath)
+		}
+		return C.CString(err.Error())
+	}
+
+	if sockPath != "" {
+		waitForInnerSocket(innerSockPath, 400*time.Millisecond)
+		gw, err := startAuthUdsGateway(sockPath, innerSockPath, secret)
+		if err != nil {
+			route.ReCreateServer(&route.Config{})
+			_ = os.Remove(innerSockPath)
+			return C.CString(err.Error())
+		}
+		activeUdsGateway = gw
+		activeInnerSockPath = innerSockPath
+	}
+
+	return C.CString("")
+}
+
+//export goStartTun
+func goStartTun(tunFd C.int, cStack *C.char, cGateway *C.char, cDns *C.char, handle unsafe.Pointer) *C.char {
+	installStaticHooks()
+
+	tunMu.Lock()
+	defer tunMu.Unlock()
+
+	stopTunLocked()
+
+	fd := int(tunFd)
+	stack := C.GoString(cStack)
+	gateway := C.GoString(cGateway)
+	dns := C.GoString(cDns)
+
+	rt := &runningTun{
+		handle: handle,
+		limit:  semaphore.NewWeighted(maxCallbackConcurrent),
+	}
+
+	activeTun.Store(rt)
+
+	closer, err := StartTun(fd, stack, gateway, dns)
+	if err != nil {
+		activeTun.CompareAndSwap(rt, nil)
+		rt.close()
+		// CRITICAL android_fdsan contract: StartTun leaves `fd` open on failure,
+		// so close it exactly once here.
+		if fd > 0 {
+			_ = syscall.Close(fd)
+		}
+		return C.CString(err.Error())
+	}
+
+	rt.closer = closer
+	return C.CString("")
+}
+
+//export goStopTun
+func goStopTun() {
+	tunMu.Lock()
+	defer tunMu.Unlock()
+	stopTunLocked()
+}
+
+//export goStopCore
+func goStopCore() {
+	tunMu.Lock()
+	stopTunLocked()
+	tunMu.Unlock()
+
+	udsMu.Lock()
+	stopUdsGatewayLocked()
+	udsMu.Unlock()
+
+	// Tear down Mihomo's inner REST/UDS server, all inbound proxy listeners
+	// (such as mixed-port 7890), DNS listener, and executor state on disconnect.
+	route.ReCreateServer(&route.Config{})
+	listener.PatchInboundListeners(nil, tunnel.Tunnel, true)
+	listener.ReCreateHTTP(0, tunnel.Tunnel)
+	listener.ReCreateSocks(0, tunnel.Tunnel)
+	listener.ReCreateRedir(0, tunnel.Tunnel)
+	listener.ReCreateTProxy(0, tunnel.Tunnel)
+	listener.ReCreateMixed(0, tunnel.Tunnel)
+	listener.ReCreateShadowSocks("", tunnel.Tunnel)
+	listener.ReCreateVmess("", tunnel.Tunnel)
+	listener.ReCreateTuic(LC.TuicServer{}, tunnel.Tunnel)
+	listener.PatchTunnel(nil, tunnel.Tunnel)
+	dns.ReCreateServer("", nil, nil)
+	executor.Shutdown()
+
+	if snapshot := statistic.DefaultManager.Snapshot(); snapshot != nil {
+		for _, info := range snapshot.Connections {
+			if tracker := statistic.DefaultManager.Get(info.UUID.String()); tracker != nil {
+				_ = tracker.Close()
+			}
+		}
+	}
+
+	runtime.GC()
+	debug.FreeOSMemory()
+}
+
+//export goUpdateDns
+func goUpdateDns(cDnsCsv *C.char) {
+	raw := strings.TrimSpace(C.GoString(cDnsCsv))
+	var servers []string
+	if raw != "" {
+		for _, entry := range strings.Split(raw, ",") {
+			entry = strings.TrimSpace(entry)
+			if entry == "" {
+				continue
+			}
+			if _, _, err := net.SplitHostPort(entry); err != nil {
+				entry = net.JoinHostPort(entry, "53")
+			}
+			servers = append(servers, entry)
+		}
+	}
+	applySystemDns(servers)
+}
+
+//export goForceGc
+func goForceGc() {
+	runtime.GC()
+	debug.FreeOSMemory()
+}
+
+//export goVersion
+func goVersion() *C.char {
+	return C.CString(constant.Version)
+}
+
+func main() {}

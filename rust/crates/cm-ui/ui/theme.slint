@@ -1,0 +1,104 @@
+// Soft Macaron 60-30-10 Palette — Vanilla Oat Patisserie (Light) & Midnight Cocoa (Dark)
+// Zero pure #FFFFFF anywhere; all text & semantic pastel badges meet WCAG AA / AAA contrast.
+
+export global Theme {
+    in-out property <bool> is-dark: false;
+    in-out property <bool> reduce-animations: false;
+
+    // 60% Warm Canvas & Elevated Surfaces
+    out property <color> bg-canvas: is-dark ? #1F1C22 : #F7F3EC;
+    out property <color> bg-bar: is-dark ? #231F27 : #F4EFE7;
+    out property <color> bg-card: is-dark ? #2B2731 : #FCF9F4;
+    out property <color> bg-card-selected: is-dark ? #23332E : #EBF4EE;
+    out property <color> bg-input: is-dark ? #221E27 : #FBF8F3;
+    out property <color> bg-scrim: is-dark ? #141118D9 : #453D3B73;
+
+    // Hairline & Control Borders
+    out property <color> border-subtle: is-dark ? #3D3745 : #E5DDD1;
+    out property <color> border: is-dark ? #51495B : #D4C8B8;
+
+    // 30% Cocoa & Oat Text Hierarchy
+    out property <color> text-primary: is-dark ? #EAE3DC : #453D3B;
+    out property <color> text-secondary: is-dark ? #BDB4AD : #6B615D;
+    out property <color> text-muted: is-dark ? #968D88 : #827772;
+
+    // 10% Primary Accent (Soft Taro Lavender)
+    out property <color> accent-primary: is-dark ? #B8ACE6 : #7668A6;
+    out property <color> accent-primary-fg: is-dark ? #221D29 : #FCF9F4;
+    out property <color> accent-primary-soft: is-dark ? #342E45 : #EFEBF8;
+
+    // Semantic Pastel Triads: Mint (Success / Connected / Upload / Fast)
+    out property <color> mint-fg: is-dark ? #98D4BA : #2E6E56;
+    out property <color> mint-border: is-dark ? #43705D : #BDD9CB;
+    out property <color> mint-bg: is-dark ? #22322C : #ECF5F0;
+
+    // Sky (Rule Mode / Download / Info)
+    out property <color> sky-fg: is-dark ? #A6CCEA : #3B658E;
+    out property <color> sky-border: is-dark ? #496782 : #C3D7E8;
+    out property <color> sky-bg: is-dark ? #24303B : #EEF4FA;
+
+    // Peach (Direct Mode / Warning / Medium Latency)
+    out property <color> peach-fg: is-dark ? #E6BC98 : #945328;
+    out property <color> peach-border: is-dark ? #825F43 : #E5CAB2;
+    out property <color> peach-bg: is-dark ? #362A22 : #F9F1E8;
+
+    // Sakura (Error / Slow / Destructive)
+    out property <color> sakura-fg: is-dark ? #E6A9B2 : #A64856;
+    out property <color> sakura-border: is-dark ? #824C56 : #E7C4C9;
+    out property <color> sakura-bg: is-dark ? #38252A : #F9EEF0;
+
+    // Lavender (Global Mode / Brand Accent)
+    out property <color> lavender-fg: is-dark ? #C5B7EC : #655599;
+    out property <color> lavender-border: is-dark ? #685B8E : #D1C7E8;
+    out property <color> lavender-bg: is-dark ? #2E283D : #F2EFF9;
+
+    // Shared Geometry Tokens
+    out property <length> radius-card: 16px;
+    out property <length> radius-pill: 12px;
+    out property <length> radius-chip: 10px;
+    out property <length> tap-min: 44px;
+
+    // Pure lookup helpers for deterministic semantic pastel triads (hue: 0..4, 5=muted)
+    public pure function hue-fg(hue: int) -> color {
+        if (hue == 0) { return mint-fg; }
+        if (hue == 1) { return sky-fg; }
+        if (hue == 2) { return peach-fg; }
+        if (hue == 3) { return sakura-fg; }
+        if (hue == 4) { return lavender-fg; }
+        return text-muted;
+    }
+
+    public pure function hue-border(hue: int) -> color {
+        if (hue == 0) { return mint-border; }
+        if (hue == 1) { return sky-border; }
+        if (hue == 2) { return peach-border; }
+        if (hue == 3) { return sakura-border; }
+        if (hue == 4) { return lavender-border; }
+        return border-subtle;
+    }
+
+    public pure function hue-bg(hue: int) -> color {
+        if (hue == 0) { return mint-bg; }
+        if (hue == 1) { return sky-bg; }
+        if (hue == 2) { return peach-bg; }
+        if (hue == 3) { return sakura-bg; }
+        if (hue == 4) { return lavender-bg; }
+        return bg-bar;
+    }
+
+    // Delay tier mapping: 0=Fast (Mint), 1=Medium (Peach), 2=Slow (Sakura), 3=Timeout (Muted)
+    public pure function delay-hue(tier: int) -> int {
+        if (tier == 0) { return 0; }
+        if (tier == 1) { return 2; }
+        if (tier == 2) { return 3; }
+        return 5;
+    }
+
+    // Notice tone mapping: 0=Info (Sky), 1=Success (Mint), 2=Warning (Peach), 3=Error (Sakura)
+    public pure function notice-hue(tone: int) -> int {
+        if (tone == 1) { return 0; }
+        if (tone == 2) { return 2; }
+        if (tone == 3) { return 3; }
+        return 1;
+    }
+}

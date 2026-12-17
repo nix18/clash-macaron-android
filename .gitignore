@@ -1,0 +1,29 @@
+# Rust build outputs
+/rust/target/
+**/target/
+**/*.pdb
+
+# Go build outputs
+/core-go/build/
+/core-go/*.so
+/core-go/*.h
+
+# Android Gradle & local build outputs
+/android/.gradle/
+/android/.idea/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/**/*.so
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Temporary font download cache, Python bytecode & CI artifacts
+/scripts/.cache/
+/ci-artifacts/
+**/__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

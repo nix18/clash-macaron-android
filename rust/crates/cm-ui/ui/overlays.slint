@@ -1,0 +1,491 @@
+// Full-screen safe-area overlays for Per-App Proxy Picker and Live Connections & Logs Inspector
+
+import { Theme } from "theme.slint";
+import { I18n } from "i18n.slint";
+import { InstalledAppRowItem, ConnectionRowItem, LogRowItem } from "models.slint";
+import { MacaronCard, MacaronBadge, MacaronButton, MacaronChip, MacaronSwitch, MacaronLineEdit } from "components.slint";
+import { IconClose, IconRefresh } from "icons.slint";
+
+export component PerAppOverlay inherits Rectangle {
+    in property <int> selected-count: 0;
+    in-out property <string> search-query: "";
+    in property <bool> show-system: false;
+    in property <[InstalledAppRowItem]> apps: [];
+
+    callback close-clicked();
+    callback search-changed(string);
+    callback toggle-show-system();
+    callback reload-apps();
+    callback toggle-app(string);
+
+    background: Theme.bg-canvas;
+
+    // Eat background clicks so underlying tabs never receive touches
+    TouchArea {}
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        // Top Bar
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: I18n.per-app-title;
+                    font-size: 17px;
+                    font-weight: 700;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+                MacaronBadge {
+                    text: "" + root.selected-count;
+                    hue: 0;
+                }
+            }
+
+            Rectangle {
+                width: Theme.tap-min;
+                height: Theme.tap-min;
+                border-radius: 12px;
+                background: Theme.bg-card;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                accessible-role: button;
+                accessible-label: "btn-close-per-app";
+                accessible-action-default => { root.close-clicked(); }
+                TouchArea { clicked => { root.close-clicked(); } }
+                IconClose {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    color: Theme.text-primary;
+                }
+            }
+        }
+
+        app-search-input := MacaronLineEdit {
+            text <=> root.search-query;
+            placeholder-text: I18n.app-search-placeholder;
+            show-search-icon: true;
+            acc-label: "app-search-input";
+            edited(val) => { root.search-changed(val); }
+        }
+
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: space-between;
+
+            MacaronChip {
+                text: I18n.show-system-apps;
+                active: root.show-system;
+                hue: 2;
+                acc-label: "btn-toggle-system-apps";
+                clicked => { root.toggle-show-system(); }
+            }
+
+            MacaronButton {
+                text: I18n.btn-refresh;
+                style: 2;
+                acc-label: "btn-reload-apps";
+                clicked => { root.reload-apps(); }
+                IconRefresh {
+                    size: 14px;
+                    color: Theme.text-primary;
+                }
+            }
+        }
+
+        Flickable {
+            vertical-stretch: 1;
+            content-width: self.width;
+            content-height: apps-col.preferred-height;
+
+            apps-col := VerticalLayout {
+                width: parent.width;
+                spacing: 8px;
+                padding-bottom: 16px;
+
+                if (root.apps.length == 0) : MacaronCard {
+                    height: 96px;
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.apps-empty;
+                        font-size: 12.5px;
+                        color: Theme.text-muted;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
+
+                for app in root.apps : MacaronCard {
+                    selected: app.selected;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 10px;
+                        padding-top: 8px;
+                        padding-bottom: 8px;
+                        spacing: 10px;
+                        alignment: stretch;
+
+                        // Macaron monogram medallion
+                        Rectangle {
+                            width: 38px;
+                            height: 38px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 19px;
+                            background: Theme.hue-bg(app.hue-index);
+                            border-width: 1px;
+                            border-color: Theme.hue-border(app.hue-index);
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: app.monogram;
+                                font-size: 15px;
+                                font-weight: 700;
+                                color: Theme.hue-fg(app.hue-index);
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                text: app.label;
+                                font-size: 13.5px;
+                                font-weight: 600;
+                                color: Theme.text-primary;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                text: app.package-name;
+                                font-size: 11px;
+                                color: Theme.text-muted;
+                                overflow: elide;
+                            }
+                        }
+
+                        MacaronSwitch {
+                            checked: app.selected;
+                            acc-label: "switch-app:" + app.package-name;
+                            toggled(_) => { root.toggle-app(app.package-name); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component DiagnosticsOverlay inherits Rectangle {
+    in-out property <int> sub-tab: 0; // 0=Connections, 1=Logs
+    in property <int> log-filter: 0; // 0=All, 1=Info+, 2=Warn+, 3=Error
+    in property <[ConnectionRowItem]> connections: [];
+    in property <[LogRowItem]> logs: [];
+
+    callback close-clicked();
+    callback close-connection(string);
+    callback close-all-connections();
+    callback set-log-filter(int);
+
+    background: Theme.bg-canvas;
+
+    TouchArea {}
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 10px;
+        padding-bottom: 12px;
+        spacing: 10px;
+
+        // Top Bar
+        HorizontalLayout {
+            alignment: space-between;
+
+            Text {
+                text: I18n.btn-open-diagnostics;
+                font-size: 16.5px;
+                font-weight: 700;
+                color: Theme.text-primary;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                width: Theme.tap-min;
+                height: Theme.tap-min;
+                border-radius: 12px;
+                background: Theme.bg-card;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                accessible-role: button;
+                accessible-label: "btn-close-diagnostics";
+                accessible-action-default => { root.close-clicked(); }
+                TouchArea { clicked => { root.close-clicked(); } }
+                IconClose {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 18px;
+                    color: Theme.text-primary;
+                }
+            }
+        }
+
+        // 2-way switcher
+        Rectangle {
+            height: 46px;
+            border-radius: Theme.radius-pill;
+            background: Theme.bg-bar;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
+
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 4px;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: root.sub-tab == 0 ? Theme.bg-card : transparent;
+                    TouchArea { clicked => { root.sub-tab = 0; } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-connections + " (" + root.connections.length + ")";
+                        font-size: 13px;
+                        font-weight: root.sub-tab == 0 ? 700 : 500;
+                        color: root.sub-tab == 0 ? Theme.sky-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 10px;
+                    background: root.sub-tab == 1 ? Theme.bg-card : transparent;
+                    TouchArea { clicked => { root.sub-tab = 1; } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-logs + " (" + root.logs.length + ")";
+                        font-size: 13px;
+                        font-weight: root.sub-tab == 1 ? 700 : 500;
+                        color: root.sub-tab == 1 ? Theme.lavender-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        // Connections Tab
+        if (root.sub-tab == 0) : VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 8px;
+
+            HorizontalLayout {
+                alignment: end;
+                MacaronButton {
+                    text: I18n.btn-close-all;
+                    style: 3;
+                    enabled: root.connections.length > 0;
+                    acc-label: "btn-close-all-connections";
+                    clicked => { root.close-all-connections(); }
+                }
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: conns-col.preferred-height;
+
+                conns-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 8px;
+                    padding-bottom: 16px;
+
+                    if (root.connections.length == 0) : MacaronCard {
+                        height: 84px;
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: I18n.connections-empty;
+                            font-size: 12.5px;
+                            color: Theme.text-muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for conn in root.connections : MacaronCard {
+                        opacity: conn.closed ? 0.58 : 1.0;
+
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 6px;
+                            padding-top: 8px;
+                            padding-bottom: 8px;
+                            spacing: 8px;
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 3px;
+                                Text {
+                                    text: conn.target;
+                                    font-size: 13px;
+                                    font-weight: 600;
+                                    color: Theme.text-primary;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: conn.meta;
+                                    font-size: 11px;
+                                    color: Theme.text-muted;
+                                    overflow: elide;
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    alignment: space-between;
+                                    Text {
+                                        text: conn.chain;
+                                        font-size: 11.5px;
+                                        color: Theme.mint-fg;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: conn.traffic;
+                                        font-size: 11px;
+                                        color: Theme.sky-fg;
+                                    }
+                                }
+                            }
+
+                            if (!conn.closed) : Rectangle {
+                                width: Theme.tap-min;
+                                height: Theme.tap-min;
+                                border-radius: 10px;
+                                background: Theme.sakura-bg;
+                                border-width: 1px;
+                                border-color: Theme.sakura-border;
+                                TouchArea { clicked => { root.close-connection(conn.id); } }
+                                IconClose {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    size: 15px;
+                                    color: Theme.sakura-fg;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Logs Tab
+        if (root.sub-tab == 1) : VerticalLayout {
+            vertical-stretch: 1;
+            spacing: 8px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                MacaronChip {
+                    text: I18n.filter-all;
+                    active: root.log-filter == 0;
+                    hue: 4;
+                    clicked => { root.set-log-filter(0); }
+                }
+                MacaronChip {
+                    text: "INFO";
+                    active: root.log-filter == 1;
+                    hue: 1;
+                    clicked => { root.set-log-filter(1); }
+                }
+                MacaronChip {
+                    text: "WARN";
+                    active: root.log-filter == 2;
+                    hue: 2;
+                    clicked => { root.set-log-filter(2); }
+                }
+                MacaronChip {
+                    text: "ERR";
+                    active: root.log-filter == 3;
+                    hue: 3;
+                    clicked => { root.set-log-filter(3); }
+                }
+            }
+
+            Flickable {
+                vertical-stretch: 1;
+                content-width: self.width;
+                content-height: logs-col.preferred-height;
+
+                logs-col := VerticalLayout {
+                    width: parent.width;
+                    spacing: 6px;
+                    padding-bottom: 16px;
+
+                    if (root.logs.length == 0) : MacaronCard {
+                        height: 84px;
+                        Text {
+                            width: 100%;
+                            height: 100%;
+                            text: I18n.logs-empty;
+                            font-size: 12.5px;
+                            color: Theme.text-muted;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    for entry in root.logs : MacaronCard {
+                        VerticalLayout {
+                            padding: 10px;
+                            spacing: 4px;
+
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                MacaronBadge {
+                                    text: entry.level;
+                                    hue: entry.level-code == 3 ? 3
+                                        : entry.level-code == 2 ? 2
+                                        : entry.level-code == 1 ? 1
+                                        : 5;
+                                }
+                                Text {
+                                    text: entry.time;
+                                    font-size: 11px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Text {
+                                text: entry.payload;
+                                font-size: 12px;
+                                color: Theme.text-primary;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
