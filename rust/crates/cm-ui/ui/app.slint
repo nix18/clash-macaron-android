@@ -389,10 +389,13 @@ export component MainWindow inherits Window {
             // Main Stacked Tab Body (tabs kept instantiated for instant switching & live geometry probe)
             Rectangle {
                 vertical-stretch: 1;
+                min-height: 0px;
                 background: transparent;
                 clip: true;
 
                 home-tab-view := TabHome {
+                    x: 0px;
+                    y: 0px;
                     width: 100%;
                     height: 100%;
                     visible: root.active-tab == 0;
@@ -420,6 +423,8 @@ export component MainWindow inherits Window {
                 }
 
                 proxies-tab-view := TabProxies {
+                    x: 0px;
+                    y: 0px;
                     width: 100%;
                     height: 100%;
                     visible: root.active-tab == 1;
@@ -437,6 +442,8 @@ export component MainWindow inherits Window {
                 }
 
                 profiles-tab-view := TabProfiles {
+                    x: 0px;
+                    y: 0px;
                     width: 100%;
                     height: 100%;
                     visible: root.active-tab == 2;
@@ -466,6 +473,8 @@ export component MainWindow inherits Window {
                 }
 
                 settings-tab-view := TabSettings {
+                    x: 0px;
+                    y: 0px;
                     width: 100%;
                     height: 100%;
                     visible: root.active-tab == 3;

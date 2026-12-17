@@ -131,12 +131,42 @@ fn full_mobile_ui_headless_walkthrough_inner() {
     assert_eq!(win.global::<I18n>().get_lang().as_str(), "zh-CN");
     assert_eq!(win.get_active_tab(), 0);
 
+    // Regression guard: bottom navigation bar MUST remain pinned at the bottom of the 844px
+    // window even when 0 profiles / 0 proxy rows are loaded, and Proxies search/chip controls
+    // MUST NEVER vertically stretch to fill the viewport.
+    let geo_home_bar = win.get_geo_tab_home();
+    assert!(
+        (770.0..=800.0).contains(&geo_home_bar.y),
+        "bottom nav bar floated upward on empty state: tab_home.y={} (expected ~790 on 844px window)",
+        geo_home_bar.y
+    );
+
     // 1. All 4 tab switches via real ElementHandle clicks (Home -> Proxies -> Profiles -> Settings -> Home)
     let find_by_label = |label: &str| {
         i_slint_backend_testing::ElementHandle::find_by_accessible_label(&win, label)
             .next()
             .unwrap_or_else(|| panic!("expected element with accessible label '{label}'"))
     };
+
+    find_by_label("tab-proxies").invoke_accessible_default_action();
+    assert_eq!(win.get_active_tab(), 1);
+    let search_h = find_by_label("proxy-search-input").size().height;
+    let sort_h = find_by_label("btn-proxy-sort").size().height;
+    let tab_y_proxies = win.get_geo_tab_proxies().y;
+    assert!(
+        (40.0..=52.0).contains(&search_h),
+        "proxy-search-input stretched vertically: height={search_h}"
+    );
+    assert!(
+        (40.0..=52.0).contains(&sort_h),
+        "btn-proxy-sort stretched vertically: height={sort_h}"
+    );
+    assert!(
+        (770.0..=800.0).contains(&tab_y_proxies),
+        "bottom nav bar floated upward on Proxies tab: tab_proxies.y={tab_y_proxies}"
+    );
+    find_by_label("tab-home").invoke_accessible_default_action();
+    assert_eq!(win.get_active_tab(), 0);
 
     find_by_label("tab-proxies").invoke_accessible_default_action();
     assert_eq!(win.get_active_tab(), 1);

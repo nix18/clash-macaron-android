@@ -549,6 +549,15 @@ def assert_no_element_clipping(geo: dict[str, Any], label: str) -> None:
         raise WalkthroughFailure(
             f"Element clipping detected on '{label}': {'; '.join(violations)}"
         )
+    # Guard against bottom-bar vertical collapse/floating regression on any viewport.
+    tab_home = elements.get("tab_home") or {}
+    if tab_home.get("visible", True):
+        tab_cy = float(tab_home.get("center_y", 0.0))
+        if tab_cy < win_h * 0.80:
+            raise WalkthroughFailure(
+                f"Bottom nav bar floated upward on '{label}': tab_home.center_y={tab_cy:.1f} "
+                f"< 80% of window height ({win_h:.1f})"
+            )
     log(f"  geometry[{label}]: zero element clipping across {checked} visible elements")
 
 

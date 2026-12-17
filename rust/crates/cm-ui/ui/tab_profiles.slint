@@ -38,6 +38,8 @@ export component TabProfiles inherits Rectangle {
     background: transparent;
 
     VerticalLayout {
+        width: 100%;
+        height: 100%;
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 8px;
@@ -111,6 +113,7 @@ export component TabProfiles inherits Rectangle {
         // Subtab 0: Profiles
         if (root.sub-tab == 0) : Flickable {
             vertical-stretch: 1;
+            min-height: 0px;
             content-width: self.width;
             content-height: profiles-col.preferred-height;
 
@@ -323,6 +326,7 @@ export component TabProfiles inherits Rectangle {
         // Subtab 1: Rules & Route Preview
         if (root.sub-tab == 1) : Flickable {
             vertical-stretch: 1;
+            min-height: 0px;
             content-width: self.width;
             content-height: rules-col.preferred-height;
 
