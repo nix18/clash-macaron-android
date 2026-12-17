@@ -6,7 +6,7 @@
 # Go build outputs
 /core-go/build/
 /core-go/*.so
-/core-go/*.h
+/core-go/libclash.h
 
 # Android Gradle & local build outputs
 /android/.gradle/
