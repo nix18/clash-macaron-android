@@ -26,7 +26,7 @@ class VpnKeepAliveReceiver : BroadcastReceiver() {
         if (!state.desiredRunning) {
             return
         }
-        if (VpnIpc.isVpnProcessAlive(context, state.pid, state.socketPath)) {
+        if (VpnIpc.queryLiveRunning(context) || VpnIpc.isUnixSocketAccepting(state.socketPath)) {
             return
         }
         val hasConsent = try {

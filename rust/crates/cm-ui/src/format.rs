@@ -1,6 +1,6 @@
 use cm_types::{
-    classify_delay, format_bytes, AppLanguage, AppTheme, DelayTier, LogLevel, NoticeTone,
-    OutboundMode, PerAppProxyMode, SubscriptionUserInfo, VpnRuntimeState,
+    classify_delay, format_bytes, AppLanguage, AppTheme, DelayTestMethod, DelayTier, LogLevel,
+    NoticeTone, OutboundMode, PerAppProxyMode, SubscriptionUserInfo, VpnRuntimeState,
 };
 
 pub fn parse_initial_locale(tag: &str) -> AppLanguage {
@@ -72,6 +72,26 @@ pub fn int_to_per_app_mode(code: i32) -> PerAppProxyMode {
         2 => PerAppProxyMode::Disallowlist,
         _ => PerAppProxyMode::All,
     }
+}
+
+pub fn delay_test_method_to_int(method: DelayTestMethod) -> i32 {
+    match method {
+        DelayTestMethod::UrlTest => 0,
+        DelayTestMethod::Tcping => 1,
+        DelayTestMethod::Ping => 2,
+    }
+}
+
+pub fn int_to_delay_test_method(code: i32) -> DelayTestMethod {
+    match code {
+        1 => DelayTestMethod::Tcping,
+        2 => DelayTestMethod::Ping,
+        _ => DelayTestMethod::UrlTest,
+    }
+}
+
+pub fn normalize_delay_concurrency(v: i32) -> u16 {
+    v.clamp(1, 32) as u16
 }
 
 pub fn vpn_state_to_int_and_label(state: &VpnRuntimeState) -> (i32, &'static str, String) {

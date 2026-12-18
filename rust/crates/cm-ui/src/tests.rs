@@ -1,6 +1,6 @@
 use crate::{I18n, MobileUiHandle, PlatformActions, Theme};
 use cm_core::CoreController;
-use cm_types::{AppLanguage, CoreCommand, InstalledAppInfo};
+use cm_types::{AppLanguage, CoreCommand, DelayTestMethod, InstalledAppInfo};
 use slint::{ComponentHandle, Model};
 use std::fs;
 use std::path::PathBuf;
@@ -355,10 +355,78 @@ rules:
     assert!(win.get_route_matched_badge().contains("google.com"));
     assert_eq!(win.get_route_final_exit().as_str(), "JP · Tokyo Direct 02");
 
-    // 6. Per-App Proxy mode toggle + 500-app list search filter
+    // 6. Per-App Proxy mode toggle + Latency Test settings + 500-app list search filter
     find_by_label("tab-settings").invoke_accessible_default_action();
     find_by_label("btn-per-app-allow").invoke_accessible_default_action();
     assert_eq!(win.get_per_app_mode(), 1);
+
+    // 6a. Latency Test method & concurrency segmented buttons update and persist AppConfig
+    assert_eq!(win.get_delay_test_method(), 0);
+    assert_eq!(win.get_delay_test_concurrency(), 8);
+
+    find_by_label("delay-method-tcping").invoke_accessible_default_action();
+    assert_eq!(win.get_delay_test_method(), 1);
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::Tcping {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller.snapshot_clone().app_config.delay_test_method,
+        DelayTestMethod::Tcping
+    );
+
+    find_by_label("delay-method-ping").invoke_accessible_default_action();
+    assert_eq!(win.get_delay_test_method(), 2);
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::Ping {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller.snapshot_clone().app_config.delay_test_method,
+        DelayTestMethod::Ping
+    );
+
+    find_by_label("delay-method-url").invoke_accessible_default_action();
+    assert_eq!(win.get_delay_test_method(), 0);
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::UrlTest {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller.snapshot_clone().app_config.delay_test_method,
+        DelayTestMethod::UrlTest
+    );
+
+    find_by_label("delay-concurrency-16").invoke_accessible_default_action();
+    assert_eq!(win.get_delay_test_concurrency(), 16);
+    for _ in 0..40 {
+        if controller
+            .snapshot_clone()
+            .app_config
+            .delay_test_concurrency
+            == 16
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller
+            .snapshot_clone()
+            .app_config
+            .delay_test_concurrency,
+        16
+    );
+    let persisted_cfg =
+        cm_core::dirs::load_or_init_app_config(&data_dir).expect("reload persisted config.yaml");
+    assert_eq!(persisted_cfg.delay_test_method, DelayTestMethod::UrlTest);
+    assert_eq!(persisted_cfg.delay_test_concurrency, 16);
 
     let mut apps = Vec::with_capacity(500);
     for i in 0..500 {
@@ -490,6 +558,26 @@ rules:
             "control '{key}' should be visible on Home"
         );
     }
+
+    // 10. Background cache eviction & clean restore on sync_from_snapshot
+    assert!(win.get_proxy_rows().row_count() > 0);
+    assert_eq!(win.get_rules().row_count(), 3);
+    ui.evict_background_caches();
+    assert_eq!(win.get_proxy_rows().row_count(), 0);
+    assert_eq!(win.get_rules().row_count(), 0);
+    assert_eq!(win.get_connections().row_count(), 0);
+    assert_eq!(win.get_logs().row_count(), 0);
+    assert_eq!(win.get_installed_apps().row_count(), 0);
+    ui.sync_from_snapshot();
+    assert!(
+        win.get_proxy_rows().row_count() > 0,
+        "evicted proxy_rows should rebuild cleanly on sync_from_snapshot"
+    );
+    assert_eq!(
+        win.get_rules().row_count(),
+        3,
+        "evicted rules should rebuild cleanly on sync_from_snapshot"
+    );
 
     controller.shutdown();
     let _ = fs::remove_dir_all(&data_dir);

@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "cm-android"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -764,6 +764,7 @@ dependencies = [
  "cm-types",
  "cm-ui",
  "jni 0.21.1",
+ "libc",
  "parking_lot",
  "serde",
  "serde_json",
@@ -775,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "cm-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -784,6 +785,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "libc",
  "parking_lot",
  "rand 0.8.8",
  "reqwest",
@@ -791,6 +793,7 @@ dependencies = [
  "serde_json",
  "serde_yaml_ng",
  "sha2",
+ "socket2",
  "tokio",
  "tokio-tungstenite",
  "tracing",
@@ -799,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "cm-types"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "serde",
  "serde_json",
@@ -809,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "cm-ui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "cm-core",

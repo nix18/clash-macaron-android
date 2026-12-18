@@ -9,8 +9,8 @@ mod tests;
 
 use anyhow::Context;
 use bridge::{
-    apply_appearance_and_config, handle_back_pressed_impl, sync_window_from_snapshot,
-    wire_callbacks, UiLocalState,
+    apply_appearance_and_config, evict_background_caches_impl, handle_back_pressed_impl,
+    sync_window_from_snapshot, wire_callbacks, UiLocalState,
 };
 use parking_lot::Mutex;
 use slint::{ComponentHandle, SharedString};
@@ -27,6 +27,9 @@ pub trait PlatformActions: Send + Sync + 'static {
     }
     fn open_yaml_picker(&self) {}
     fn load_installed_apps(&self) {}
+    fn load_installed_apps_filtered(&self, _include_system: bool) {
+        self.load_installed_apps();
+    }
     fn set_boot_auto_start(&self, _enabled: bool) {}
     fn set_hide_from_recents(&self, _enabled: bool) {}
     fn is_ignoring_battery_optimizations(&self) -> bool {
@@ -115,7 +118,24 @@ impl MobileUiHandle {
     /// Handles Android back navigation with a 200 ms duplicate-event debounce.
     /// Closes open overlays first, then returns to Tab 0 (Home), or calls `platform.move_to_back()`.
     pub fn handle_back_pressed(&self) -> bool {
-        handle_back_pressed_impl(&self.window, self.platform.as_ref(), &self.state)
+        handle_back_pressed_impl(
+            &self.window,
+            &self.controller,
+            self.platform.as_ref(),
+            &self.state,
+        )
+    }
+
+    /// Evicts heavy Slint `VecModel`s when backgrounded or under memory trim pressure.
+    /// Re-populated automatically on the next `sync_from_snapshot()` / `restore_after_resume()`.
+    pub fn evict_background_caches(&self) {
+        evict_background_caches_impl(&self.window, &self.state);
+    }
+
+    /// Re-populates any evicted UI models and refreshes battery-exemption state on resume.
+    pub fn restore_after_resume(&self) {
+        self.state.lock().force_battery_check = true;
+        self.sync_from_snapshot();
     }
 
     /// Exports read-only live physical-pixel bounding rects and UI status as JSON.

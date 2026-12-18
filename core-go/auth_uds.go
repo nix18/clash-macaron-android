@@ -2,7 +2,9 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,6 +12,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +24,8 @@ const (
 	udsInnerDialTimeout        = 2 * time.Second
 	udsInnerDialRetryBudget    = 500 * time.Millisecond
 	udsHalfCloseGraceTimeout   = 200 * time.Millisecond
-	udsReadBufferSize          = 8192
+	udsReaderBufSize           = 4096
+	udsCopyBufSize             = 8192
 	udsMaxHeaderLines          = 256
 	udsMaxHeaderBytes          = 64 * 1024
 	udsUnauthorizedResponse    = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{\"message\":\"Unauthorized\"}"
@@ -29,7 +34,33 @@ const (
 	udsBadGatewayResponse      = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 25\r\nConnection: close\r\n\r\n{\"message\":\"Bad Gateway\"}"
 )
 
-var errHeaderTooLarge = errors.New("request headers exceed maximum allowed size")
+type coreStatsSnapshot struct {
+	Up     int64
+	Down   int64
+	Conns  int
+	Inuse  uint64
+	LogSeq uint64
+}
+
+var (
+	errHeaderTooLarge = errors.New("request headers exceed maximum allowed size")
+
+	udsReaderPool = sync.Pool{
+		New: func() any {
+			return bufio.NewReaderSize(nil, udsReaderBufSize)
+		},
+	}
+	udsCopyBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, udsCopyBufSize)
+			return &b
+		},
+	}
+
+	// Hooks wired by main.go on Android builds (overridable in unit tests).
+	coreStatsProvider  func() coreStatsSnapshot
+	proxyAddrsProvider func() map[string]string
+)
 
 // authUdsGateway exposes an authenticated, 0600-permissioned Unix Domain Socket
 // in front of Mihomo's internal UDS listener (which ignores secrets and chmods
@@ -258,7 +289,12 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 
 	_ = clientConn.SetReadDeadline(time.Now().Add(udsAuthReadTimeout))
 
-	br := bufio.NewReaderSize(clientConn, udsReadBufferSize)
+	br := udsReaderPool.Get().(*bufio.Reader)
+	br.Reset(clientConn)
+	defer func() {
+		br.Reset(nil)
+		udsReaderPool.Put(br)
+	}()
 	remaining := udsMaxHeaderBytes
 
 	reqLine, n, err := readLineLimited(br, remaining)
@@ -332,21 +368,25 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 		return
 	}
 
-	// Authenticated internal ring-buffer endpoint so UI always recovers kernel logs
-	// generated while backgrounded or closed (Mihomo's /logs WS has no history buffer).
+	// Authenticated internal endpoints handled directly in the UDS gateway
+	// to avoid inner HTTP round-trips and expose mobile-specific telemetry.
 	reqPath := parts[1]
 	if qIdx := strings.IndexByte(reqPath, '?'); qIdx >= 0 {
 		reqPath = reqPath[:qIdx]
 	}
-	if parts[0] == "GET" && reqPath == "/cm-logs" {
-		body := globalLogRing.MarshalSnapshotJSON()
-		resp := fmt.Sprintf(
-			"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
-			len(body),
-		)
-		_, _ = io.WriteString(clientConn, resp)
-		_, _ = clientConn.Write(body)
-		return
+	if parts[0] == "GET" {
+		switch reqPath {
+		case "/cm-logs":
+			since := parseQueryUint64(parts[1], "since")
+			writeUdsJSONResponse(clientConn, globalLogRing.MarshalSnapshotSinceJSON(since))
+			return
+		case "/cm-stats":
+			writeUdsJSONResponse(clientConn, marshalCoreStatsJSON())
+			return
+		case "/cm-proxy-addrs":
+			writeUdsJSONResponse(clientConn, marshalProxyAddrsJSON())
+			return
+		}
 	}
 
 	// Clear the header read deadline so streaming endpoints (/logs, /traffic,
@@ -396,13 +436,17 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 
 	go func() {
 		defer close(clientToInnerDone)
-		_, _ = io.Copy(innerConn, br)
+		bufPtr := udsCopyBufPool.Get().(*[]byte)
+		defer udsCopyBufPool.Put(bufPtr)
+		_, _ = io.CopyBuffer(innerConn, br, *bufPtr)
 		closeWriteConn(innerConn)
 	}()
 
 	go func() {
 		defer close(innerToClientDone)
-		_, _ = io.Copy(clientConn, innerConn)
+		bufPtr := udsCopyBufPool.Get().(*[]byte)
+		defer udsCopyBufPool.Put(bufPtr)
+		_, _ = io.CopyBuffer(clientConn, innerConn, *bufPtr)
 		closeWriteConn(clientConn)
 	}()
 
@@ -453,4 +497,77 @@ func isUdsRequestAuthorized(secret string, requestTarget string, authHeaders []s
 		}
 	}
 	return false
+}
+
+func writeUdsJSONResponse(conn net.Conn, body []byte) {
+	resp := fmt.Sprintf(
+		"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+		len(body),
+	)
+	_, _ = io.WriteString(conn, resp)
+	_, _ = conn.Write(body)
+}
+
+func parseQueryUint64(requestTarget, key string) uint64 {
+	qIdx := strings.IndexByte(requestTarget, '?')
+	if qIdx < 0 || qIdx+1 >= len(requestTarget) {
+		return 0
+	}
+	vals, err := url.ParseQuery(requestTarget[qIdx+1:])
+	if err != nil {
+		return 0
+	}
+	raw := strings.TrimSpace(vals.Get(key))
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
+}
+
+func marshalCoreStatsJSON() []byte {
+	var stats coreStatsSnapshot
+	if provider := coreStatsProvider; provider != nil {
+		stats = provider()
+	} else {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		stats = coreStatsSnapshot{
+			Inuse:  ms.HeapInuse + ms.StackInuse,
+			LogSeq: globalLogRing.Seq(),
+		}
+	}
+	b := make([]byte, 0, 96)
+	b = append(b, `{"up":`...)
+	b = strconv.AppendInt(b, stats.Up, 10)
+	b = append(b, `,"down":`...)
+	b = strconv.AppendInt(b, stats.Down, 10)
+	b = append(b, `,"conns":`...)
+	b = strconv.AppendInt(b, int64(stats.Conns), 10)
+	b = append(b, `,"inuse":`...)
+	b = strconv.AppendUint(b, stats.Inuse, 10)
+	b = append(b, `,"logSeq":`...)
+	b = strconv.AppendUint(b, stats.LogSeq, 10)
+	b = append(b, '}')
+	return b
+}
+
+func marshalProxyAddrsJSON() []byte {
+	var addrs map[string]string
+	if provider := proxyAddrsProvider; provider != nil {
+		addrs = provider()
+	}
+	if len(addrs) == 0 {
+		return []byte(`{}`)
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(addrs); err != nil {
+		return []byte(`{}`)
+	}
+	return bytes.TrimSpace(buf.Bytes())
 }

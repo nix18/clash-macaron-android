@@ -34,5 +34,8 @@ object NativeBridge {
     external fun nativeOnLifecyclePause(paused: Boolean)
 
     @JvmStatic
+    external fun nativeOnTrimMemory(level: Int)
+
+    @JvmStatic
     external fun nativeQueryGeometryJson(): String
 }

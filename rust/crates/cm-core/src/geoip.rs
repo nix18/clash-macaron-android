@@ -523,6 +523,13 @@ pub fn load_cached_mmdb(path: &Path) -> Option<Arc<MmdbReader>> {
     Some(reader)
 }
 
+/// Clears all cached MaxMind/MetaCubeX GeoIP databases from memory.
+pub fn clear_mmdb_cache() {
+    if let Some(cache) = MMDB_CACHE.get() {
+        cache.lock().clear();
+    }
+}
+
 pub fn candidate_mmdb_paths(data_dir: &Path) -> Vec<PathBuf> {
     let work = crate::dirs::work_dir(data_dir);
     vec![
@@ -557,4 +564,17 @@ pub fn lookup_ip_matches_geoip_code(data_dir: &Path, ip: IpAddr, expected_code: 
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_mmdb_cache_empties_cached_entries_cleanly() {
+        clear_mmdb_cache();
+        if let Some(cache) = MMDB_CACHE.get() {
+            assert!(cache.lock().is_empty());
+        }
+    }
 }

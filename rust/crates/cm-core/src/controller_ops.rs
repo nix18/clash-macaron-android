@@ -1,12 +1,15 @@
 use crate::controller::SharedState;
 use crate::dirs;
 use crate::factory;
-use crate::ipc::{generate_ipc_secret, DEFAULT_DELAY_CONCURRENCY};
+use crate::ipc::{generate_ipc_secret, MihomoClient};
+use crate::probe::{parse_host_port, probe_icmp_delay_ms, probe_tcp_delay_ms};
 use crate::profile::{self, SubscriptionFetchParams};
 use crate::route_preview::{self, RoutePreviewContext};
 use anyhow::{Context, Result};
-use cm_types::{AppConfig, NoticeTone, OutboundMode, ProxyGroupView, VpnRuntimeState};
-use std::collections::HashMap;
+use cm_types::{
+    AppConfig, DelayTestMethod, NoticeTone, OutboundMode, ProxyGroupView, VpnRuntimeState,
+};
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -123,7 +126,7 @@ fn parse_default_direct_target(test_url: &str) -> (String, u16) {
     ("www.gstatic.com".to_string(), 443)
 }
 
-fn resolve_offline_target(
+fn resolve_probe_target(
     node_name: &str,
     endpoints: &HashMap<String, (String, u16)>,
     groups: &[ProxyGroupView],
@@ -145,7 +148,7 @@ fn resolve_offline_target(
     if let Some(sub_group) = groups.iter().find(|g| g.name == node_name) {
         if !sub_group.now.is_empty() && sub_group.now != node_name {
             if let Some(ep) =
-                resolve_offline_target(&sub_group.now, endpoints, groups, direct_target, depth + 1)
+                resolve_probe_target(&sub_group.now, endpoints, groups, direct_target, depth + 1)
             {
                 return Some(ep);
             }
@@ -155,7 +158,7 @@ fn resolve_offline_target(
                 continue;
             }
             if let Some(ep) =
-                resolve_offline_target(&member.name, endpoints, groups, direct_target, depth + 1)
+                resolve_probe_target(&member.name, endpoints, groups, direct_target, depth + 1)
             {
                 return Some(ep);
             }
@@ -164,22 +167,24 @@ fn resolve_offline_target(
     None
 }
 
-async fn probe_tcp_delay_ms(host: &str, port: u16, timeout_ms: u32) -> Option<u32> {
-    let trimmed = host.trim();
-    if trimmed.is_empty() || port == 0 {
-        return None;
+async fn collect_merged_endpoints(
+    shared: &SharedState,
+    live_client: Option<&MihomoClient>,
+) -> HashMap<String, (String, u16)> {
+    let mut endpoints = shared
+        .active_profile_raw_yaml()
+        .map(|raw| factory::extract_proxy_endpoints_from_yaml(&raw))
+        .unwrap_or_default();
+    if let Some(client) = live_client {
+        if let Ok(live_addrs) = client.get_proxy_addrs().await {
+            for (name, raw_addr) in live_addrs {
+                if let Some((host, port)) = parse_host_port(&raw_addr) {
+                    endpoints.insert(name, (host, port));
+                }
+            }
+        }
     }
-    let safe_timeout = Duration::from_millis(u64::from(timeout_ms.clamp(500, 15_000)));
-    let started = Instant::now();
-    match tokio::time::timeout(
-        safe_timeout,
-        tokio::net::TcpStream::connect((trimmed, port)),
-    )
-    .await
-    {
-        Ok(Ok(_stream)) => Some((started.elapsed().as_millis() as u32).max(1)),
-        _ => None,
-    }
+    endpoints
 }
 
 pub(crate) fn spawn_group_delay_test(
@@ -189,7 +194,7 @@ pub(crate) fn spawn_group_delay_test(
 ) {
     let live_client = shared.live_client();
 
-    let (nodes, groups_snapshot, test_url, timeout_ms) = {
+    let (raw_nodes, groups_snapshot, test_url, timeout_ms, method, concurrency, prefer_ipv6) = {
         let snap = shared.snapshot.read();
         let nodes = snap
             .groups
@@ -202,30 +207,19 @@ pub(crate) fn spawn_group_delay_test(
             Arc::clone(&snap.groups),
             snap.app_config.delay_test_url.clone(),
             snap.app_config.delay_timeout_ms,
+            snap.app_config.delay_test_method,
+            usize::from(snap.app_config.delay_test_concurrency).clamp(1, 32),
+            snap.app_config.ipv6,
         )
     };
+    let mut seen = HashSet::with_capacity(raw_nodes.len());
+    let nodes: Vec<String> = raw_nodes
+        .into_iter()
+        .filter(|name| seen.insert(name.clone()))
+        .collect();
     if nodes.is_empty() {
         return;
     }
-
-    let offline_targets: Option<HashMap<String, Option<(String, u16)>>> = if live_client.is_none() {
-        let endpoints = shared
-            .active_profile_raw_yaml()
-            .map(|raw| factory::extract_proxy_endpoints_from_yaml(&raw))
-            .unwrap_or_default();
-        let direct_target = parse_default_direct_target(&test_url);
-        let map = nodes
-            .iter()
-            .map(|name| {
-                let target =
-                    resolve_offline_target(name, &endpoints, &groups_snapshot, &direct_target, 0);
-                (name.clone(), target)
-            })
-            .collect();
-        Some(map)
-    } else {
-        None
-    };
 
     let total = nodes.len();
     {
@@ -242,42 +236,55 @@ pub(crate) fn spawn_group_delay_test(
 
     handle.spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let producer = if let Some(probe_client) = live_client {
-            tokio::spawn(async move {
+        let producer = match (method, live_client) {
+            (DelayTestMethod::UrlTest, Some(probe_client)) => tokio::spawn(async move {
                 probe_client
-                    .test_group_delays_stream(
-                        nodes,
-                        test_url,
-                        timeout_ms,
-                        DEFAULT_DELAY_CONCURRENCY,
-                        tx,
-                    )
+                    .test_group_delays_stream(nodes, test_url, timeout_ms, concurrency, tx)
                     .await;
-            })
-        } else {
-            let targets = offline_targets.unwrap_or_default();
-            tokio::spawn(async move {
-                let sem = Arc::new(Semaphore::new(DEFAULT_DELAY_CONCURRENCY.max(1)));
-                let mut tasks = Vec::with_capacity(nodes.len());
-                for node in nodes {
-                    let target = targets.get(&node).cloned().flatten();
-                    let sem_ref = Arc::clone(&sem);
-                    let tx_ref = tx.clone();
-                    tasks.push(tokio::spawn(async move {
-                        let Ok(_permit) = sem_ref.acquire_owned().await else {
-                            return;
-                        };
-                        let delay = match target {
-                            Some((host, port)) => probe_tcp_delay_ms(&host, port, timeout_ms).await,
-                            None => None,
-                        };
-                        let _ = tx_ref.send((node, delay));
-                    }));
-                }
-                for task in tasks {
-                    let _ = task.await;
-                }
-            })
+            }),
+            (_, maybe_client) => {
+                let probe_shared = Arc::clone(&shared);
+                tokio::spawn(async move {
+                    let endpoints =
+                        collect_merged_endpoints(&probe_shared, maybe_client.as_ref()).await;
+                    let direct_target = parse_default_direct_target(&test_url);
+                    let sem = Arc::new(Semaphore::new(concurrency));
+                    let mut set = tokio::task::JoinSet::new();
+                    for node in nodes {
+                        let target = resolve_probe_target(
+                            &node,
+                            &endpoints,
+                            &groups_snapshot,
+                            &direct_target,
+                            0,
+                        );
+                        let sem_ref = Arc::clone(&sem);
+                        set.spawn(async move {
+                            let Ok(_permit) = sem_ref.acquire_owned().await else {
+                                return (node, None);
+                            };
+                            let delay = match target {
+                                Some((host, _)) if method == DelayTestMethod::Ping => {
+                                    probe_icmp_delay_ms(&host, timeout_ms, prefer_ipv6).await
+                                }
+                                Some((host, port)) => {
+                                    probe_tcp_delay_ms(&host, port, timeout_ms, prefer_ipv6).await
+                                }
+                                None => None,
+                            };
+                            (node, delay)
+                        });
+                    }
+                    while let Some(joined) = set.join_next().await {
+                        if let Ok(pair) = joined {
+                            if tx.send(pair).is_err() {
+                                set.abort_all();
+                                break;
+                            }
+                        }
+                    }
+                })
+            }
         };
 
         let mut pending: HashMap<String, Option<u32>> = HashMap::new();
@@ -343,34 +350,50 @@ fn flush_pending_delays(
     shared.notify_ui();
 }
 
-pub(crate) async fn handle_test_node_delay(shared: &SharedState, _group: &str, node: &str) {
-    let (test_url, timeout_ms, groups_snapshot) = {
-        let snap = shared.snapshot.read();
-        (
-            snap.app_config.delay_test_url.clone(),
-            snap.app_config.delay_timeout_ms,
-            Arc::clone(&snap.groups),
-        )
-    };
-    let delay = if let Some(client) = shared.live_client() {
-        client
-            .test_node_delay(node, &test_url, timeout_ms)
-            .await
-            .ok()
-    } else {
-        let endpoints = shared
-            .active_profile_raw_yaml()
-            .map(|raw| factory::extract_proxy_endpoints_from_yaml(&raw))
-            .unwrap_or_default();
-        let direct_target = parse_default_direct_target(&test_url);
-        match resolve_offline_target(node, &endpoints, &groups_snapshot, &direct_target, 0) {
-            Some((host, port)) => probe_tcp_delay_ms(&host, port, timeout_ms).await,
-            None => None,
-        }
-    };
-    let mut one = HashMap::new();
-    one.insert(node.to_string(), delay);
-    flush_pending_delays(shared, None, &mut one);
+pub(crate) fn spawn_test_node_delay(
+    shared: Arc<SharedState>,
+    _group: String,
+    node: String,
+    handle: &tokio::runtime::Handle,
+) {
+    handle.spawn(async move {
+        let Ok(_permit) = Arc::clone(&shared.single_probe_sem).acquire_owned().await else {
+            return;
+        };
+        let (test_url, timeout_ms, method, prefer_ipv6, groups_snapshot) = {
+            let snap = shared.snapshot.read();
+            (
+                snap.app_config.delay_test_url.clone(),
+                snap.app_config.delay_timeout_ms,
+                snap.app_config.delay_test_method,
+                snap.app_config.ipv6,
+                Arc::clone(&snap.groups),
+            )
+        };
+        let live_client = shared.live_client();
+        let delay = match (method, live_client) {
+            (DelayTestMethod::UrlTest, Some(client)) => client
+                .test_node_delay(&node, &test_url, timeout_ms)
+                .await
+                .ok(),
+            (_, maybe_client) => {
+                let endpoints = collect_merged_endpoints(&shared, maybe_client.as_ref()).await;
+                let direct_target = parse_default_direct_target(&test_url);
+                match resolve_probe_target(&node, &endpoints, &groups_snapshot, &direct_target, 0) {
+                    Some((host, _)) if method == DelayTestMethod::Ping => {
+                        probe_icmp_delay_ms(&host, timeout_ms, prefer_ipv6).await
+                    }
+                    Some((host, port)) => {
+                        probe_tcp_delay_ms(&host, port, timeout_ms, prefer_ipv6).await
+                    }
+                    None => None,
+                }
+            }
+        };
+        let mut one = HashMap::new();
+        one.insert(node, delay);
+        flush_pending_delays(&shared, None, &mut one);
+    });
 }
 
 pub(crate) async fn handle_auto_select_best(shared: &SharedState, group: &str) {
@@ -696,6 +719,10 @@ pub(crate) async fn handle_close_connection(shared: &SharedState, id: &str) {
         let _ = client.close_connection(id).await;
         if let Ok(conns) = client.get_connections().await {
             let reconciled = shared.conn_tracker.lock().reconcile(conns, Instant::now());
+            let active_count = reconciled.iter().filter(|c| !c.closed).count();
+            shared
+                .active_conn_count
+                .store(active_count, Ordering::Relaxed);
             shared.snapshot.write().connections = Arc::new(reconciled);
             shared.notify_ui();
         }
@@ -705,6 +732,7 @@ pub(crate) async fn handle_close_connection(shared: &SharedState, id: &str) {
 pub(crate) async fn handle_close_all_connections(shared: &SharedState) {
     if let Some(client) = shared.live_client() {
         let _ = client.close_all_connections().await;
+        shared.active_conn_count.store(0, Ordering::Relaxed);
         shared.snapshot.write().connections = Arc::new(Vec::new());
         shared.notify_ui();
     }

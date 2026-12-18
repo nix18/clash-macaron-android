@@ -10,6 +10,8 @@ use std::path::Path;
 use tokio::sync::mpsc;
 
 #[cfg(target_os = "android")]
+use cm_ui::PlatformActions;
+#[cfg(target_os = "android")]
 use std::cell::RefCell;
 #[cfg(target_os = "android")]
 use std::rc::Rc;
@@ -309,14 +311,196 @@ fn init_android_logging() {
 }
 
 #[cfg(target_os = "android")]
+fn purge_android_native_heap() {
+    // Android Bionic Scudo mallopt constants (<malloc.h>):
+    // M_PURGE = -101 (API 30+), M_PURGE_ALL = -104 (API 34+).
+    const M_PURGE: libc::c_int = -101;
+    const M_PURGE_ALL: libc::c_int = -104;
+    type MalloptFn = unsafe extern "C" fn(libc::c_int, libc::c_int) -> libc::c_int;
+
+    // SAFETY: `dlsym(RTLD_DEFAULT, "mallopt")` resolves Bionic's `mallopt` symbol if present
+    // (API 26+) and Bionic safely returns 0 for unsupported option codes on older Android versions.
+    let sym = unsafe { libc::dlsym(libc::RTLD_DEFAULT, b"mallopt\0".as_ptr().cast()) };
+    if sym.is_null() {
+        return;
+    }
+    let mallopt: MalloptFn = unsafe { std::mem::transmute::<*mut libc::c_void, MalloptFn>(sym) };
+    let purged = unsafe { mallopt(M_PURGE_ALL, 0) };
+    if purged == 0 {
+        unsafe {
+            let _ = mallopt(M_PURGE, 0);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+static APP_IN_BACKGROUND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(target_os = "android")]
+fn schedule_memory_trim(evict_ui_models: bool) {
+    let posted = slint::invoke_from_event_loop(move || {
+        if evict_ui_models {
+            with_active_ui(|ui| ui.evict_background_caches());
+        }
+        cm_core::geoip::clear_mmdb_cache();
+        purge_android_native_heap();
+    });
+    if posted.is_err() {
+        cm_core::geoip::clear_mmdb_cache();
+        purge_android_native_heap();
+    }
+}
+
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_io_github_nix18_clashmacaron_NativeBridge_nativeOnTrimMemory<'local>(
+    _env: jni::JNIEnv<'local>,
+    _class: jni::objects::JClass<'local>,
+    level: jni::sys::jint,
+) {
+    // ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN = 20
+    if level >= 20 {
+        if level == 20 {
+            APP_IN_BACKGROUND.store(true, std::sync::atomic::Ordering::Release);
+        }
+        let evict_ui = level == 20 || APP_IN_BACKGROUND.load(std::sync::atomic::Ordering::Acquire);
+        schedule_memory_trim(evict_ui);
+    }
+}
+
+#[cfg(target_os = "android")]
+struct FilteredAndroidPlatformActions {
+    inner: jni_bridge::AndroidPlatformActions,
+    jni_target: Option<(jni::JavaVM, jni::objects::GlobalRef)>,
+}
+
+#[cfg(target_os = "android")]
+impl FilteredAndroidPlatformActions {
+    fn new(inner: jni_bridge::AndroidPlatformActions, app: &slint::android::AndroidApp) -> Self {
+        let jni_target = Self::attach_activity_handle(app);
+        Self { inner, jni_target }
+    }
+
+    fn attach_activity_handle(
+        app: &slint::android::AndroidApp,
+    ) -> Option<(jni::JavaVM, jni::objects::GlobalRef)> {
+        let vm_ptr = app.vm_as_ptr() as *mut jni::sys::JavaVM;
+        let activity_ptr = app.activity_as_ptr() as jni::sys::jobject;
+        if vm_ptr.is_null() || activity_ptr.is_null() {
+            return None;
+        }
+        // SAFETY: `AndroidApp` guarantees valid `JavaVM*` and `jobject` pointers for the activity.
+        let vm = unsafe { jni::JavaVM::from_raw(vm_ptr) }.ok()?;
+        let activity = {
+            let env = vm.attach_current_thread().ok()?;
+            let local_activity = unsafe { jni::objects::JObject::from_raw(activity_ptr) };
+            env.new_global_ref(&local_activity).ok()?
+        };
+        Some((vm, activity))
+    }
+
+    fn try_call_filtered_apps_method(&self, method: &str, include_system: bool) -> bool {
+        let Some((ref vm, ref activity)) = self.jni_target else {
+            return false;
+        };
+        let Ok(mut env) = vm.attach_current_thread() else {
+            return false;
+        };
+        let obj = activity.as_obj();
+        env.with_local_frame(8, |env| {
+            let res = env.call_method(
+                obj,
+                method,
+                "(Z)V",
+                &[jni::objects::JValue::Bool(u8::from(include_system))],
+            );
+            if matches!(env.exception_check(), Ok(true)) {
+                let _ = env.exception_clear();
+                return Ok::<bool, jni::errors::Error>(false);
+            }
+            Ok(res.and_then(|v| v.v()).is_ok())
+        })
+        .unwrap_or(false)
+    }
+}
+
+#[cfg(target_os = "android")]
+impl cm_ui::PlatformActions for FilteredAndroidPlatformActions {
+    fn read_clipboard(&self) -> Option<String> {
+        self.inner.read_clipboard()
+    }
+
+    fn write_clipboard(&self, text: &str) -> bool {
+        self.inner.write_clipboard(text)
+    }
+
+    fn open_yaml_picker(&self) {
+        self.inner.open_yaml_picker();
+    }
+
+    fn load_installed_apps(&self) {
+        self.inner.load_installed_apps();
+    }
+
+    fn load_installed_apps_filtered(&self, include_system: bool) {
+        if self.try_call_filtered_apps_method("loadInstalledAppsAsync", include_system) {
+            return;
+        }
+        if self.try_call_filtered_apps_method("requestInstalledApps", include_system) {
+            return;
+        }
+        self.inner.load_installed_apps();
+    }
+
+    fn set_boot_auto_start(&self, enabled: bool) {
+        self.inner.set_boot_auto_start(enabled);
+    }
+
+    fn set_hide_from_recents(&self, enabled: bool) {
+        self.inner.set_hide_from_recents(enabled);
+    }
+
+    fn is_ignoring_battery_optimizations(&self) -> bool {
+        self.inner.is_ignoring_battery_optimizations()
+    }
+
+    fn request_ignore_battery_optimizations(&self) {
+        self.inner.request_ignore_battery_optimizations();
+    }
+
+    fn open_system_vpn_settings(&self) {
+        self.inner.open_system_vpn_settings();
+    }
+
+    fn set_system_bars_dark(&self, is_dark: bool) {
+        self.inner.set_system_bars_dark(is_dark);
+    }
+
+    fn move_to_back(&self) {
+        self.inner.move_to_back();
+    }
+}
+
+#[cfg(target_os = "android")]
 #[no_mangle]
 pub fn android_main(app: slint::android::AndroidApp) {
+    use slint::android::android_activity::{MainEvent, PollEvent};
     use slint::ComponentHandle;
 
     init_android_logging();
 
-    if let Err(err) = slint::android::init(app.clone()) {
-        tracing::warn!(%err, "slint::android::init returned non-fatal status (possibly re-entry)");
+    if let Err(err) = slint::android::init_with_event_listener(app.clone(), |event| match event {
+        PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
+            APP_IN_BACKGROUND.store(true, std::sync::atomic::Ordering::Release);
+            schedule_memory_trim(true);
+        }
+        PollEvent::Main(MainEvent::LowMemory) => {
+            let evict_ui = APP_IN_BACKGROUND.load(std::sync::atomic::Ordering::Acquire);
+            schedule_memory_trim(evict_ui);
+        }
+        _ => {}
+    }) {
+        tracing::warn!(%err, "slint::android::init_with_event_listener returned non-fatal status (possibly re-entry)");
     }
 
     let bridge = match jni_bridge::AndroidBridge::from_android_app(&app) {
@@ -333,8 +517,10 @@ pub fn android_main(app: slint::android::AndroidApp) {
     let initial_locale = bridge.system_locale_tag();
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_stack_size(1024 * 1024)
+        .worker_threads(1)
+        .max_blocking_threads(10)
+        .thread_keep_alive(std::time::Duration::from_secs(10))
+        .thread_stack_size(768 * 1024)
         .thread_name("cm-core-worker")
         .enable_all()
         .build()
@@ -366,7 +552,10 @@ pub fn android_main(app: slint::android::AndroidApp) {
     vpn_backend.attach_snapshot(controller.snapshot());
 
     let platform_actions: Arc<dyn cm_ui::PlatformActions> =
-        Arc::new(jni_bridge::AndroidPlatformActions::new(Arc::clone(&bridge)));
+        Arc::new(FilteredAndroidPlatformActions::new(
+            jni_bridge::AndroidPlatformActions::new(Arc::clone(&bridge)),
+            &app,
+        ));
 
     let ui = match cm_ui::MobileUiHandle::create(
         Arc::clone(&controller),
@@ -408,6 +597,10 @@ pub fn android_main(app: slint::android::AndroidApp) {
     let pump_task = runtime.spawn(async move {
         let mut attached_ipc: Option<AttachedIpcKey> = None;
         while let Some(evt) = evt_rx.recv().await {
+            if let PlatformEvent::LifecyclePause { paused } = evt {
+                APP_IN_BACKGROUND.store(paused, std::sync::atomic::Ordering::Release);
+            }
+            let resumed = matches!(evt, PlatformEvent::LifecyclePause { paused: false });
             apply_platform_event(
                 evt,
                 &pump_ctrl,
@@ -424,6 +617,11 @@ pub fn android_main(app: slint::android::AndroidApp) {
                     });
                 },
             );
+            if resumed {
+                let _ = slint::invoke_from_event_loop(|| {
+                    with_active_ui(|ui| ui.restore_after_resume());
+                });
+            }
         }
     });
 

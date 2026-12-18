@@ -303,6 +303,34 @@ export global I18n {
         lang == "en" ? "Apply" :
         lang == "ja" ? "適用" :
         "应用";
+    out property <string> delay-test-title:
+        lang == "en" ? "Latency Test" :
+        lang == "ja" ? "遅延計測" :
+        "测速设置";
+    out property <string> delay-test-method-label:
+        lang == "en" ? "Test Method" :
+        lang == "ja" ? "計測方式" :
+        "测速方式";
+    out property <string> delay-method-url:
+        lang == "en" ? "True URL" :
+        lang == "ja" ? "実接続" :
+        "真连接";
+    out property <string> delay-method-tcping:
+        lang == "en" ? "TCPing" :
+        lang == "ja" ? "TCPing" :
+        "TCPing";
+    out property <string> delay-method-ping:
+        lang == "en" ? "Ping" :
+        lang == "ja" ? "Ping" :
+        "Ping";
+    out property <string> delay-test-concurrency-label:
+        lang == "en" ? "Concurrency" :
+        lang == "ja" ? "同時計測数" :
+        "测速并发数";
+    out property <string> delay-test-hint:
+        lang == "en" ? "True URL probes through the proxy tunnel (default); TCPing checks TCP handshake; Ping uses ICMP echo." :
+        lang == "ja" ? "既定の実接続はプロキシ経由で計測。TCPing は TCP 接続、Ping は ICMP 応答を計測します。" :
+        "默认真连接经由代理内核实测；TCPing 测握手延迟；Ping 测 ICMP 往返（支持 UDP 节点）。";
     out property <string> appearance-title:
         lang == "en" ? "Appearance & Language" :
         lang == "ja" ? "外観と言語" :

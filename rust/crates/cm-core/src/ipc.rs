@@ -1,7 +1,8 @@
 pub use crate::ipc_parse::{
-    parse_buffered_logs_bytes, parse_connections_bytes, parse_log_frame, parse_memory_frame,
-    parse_proxies_bytes, parse_rules_bytes, push_log_entry_bounded, push_traffic_point_bounded,
-    ConnectionTracker,
+    parse_buffered_logs_bytes, parse_buffered_logs_since_bytes, parse_cm_stats_bytes,
+    parse_connections_bytes, parse_log_frame, parse_memory_frame, parse_proxies_bytes,
+    parse_proxy_addrs_bytes, parse_rules_bytes, push_log_entry_bounded, push_traffic_point_bounded,
+    CmStats, ConnectionTracker,
 };
 use anyhow::{Context, Result};
 use cm_types::{ConnectionView, LogEntry, OutboundMode, ProxyGroupView, RuleView};
@@ -16,7 +17,7 @@ use hyper::{Method, StatusCode};
 use hyper_util::rt::TokioIo;
 use rand::RngCore;
 use serde_json::Value;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::sync::Arc;
@@ -28,8 +29,8 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 pub const MAX_TRAFFIC_POINTS: usize = 60;
-pub const MAX_LOG_ENTRIES: usize = 300;
-pub const MAX_CLOSED_CONNECTIONS: usize = 150;
+pub const MAX_LOG_ENTRIES: usize = 150;
+pub const MAX_CLOSED_CONNECTIONS: usize = 60;
 pub const DEFAULT_DELAY_CONCURRENCY: usize = 8;
 
 /// Generates a 256-bit cryptographically secure random IPC Bearer secret (64 lowercase hex chars).
@@ -150,7 +151,7 @@ where
 pub struct MihomoClient {
     endpoint: IpcEndpoint,
     secret: Option<String>,
-    http_client: reqwest::Client,
+    http_client: Option<reqwest::Client>,
 }
 
 impl MihomoClient {
@@ -158,11 +159,17 @@ impl MihomoClient {
         let cleaned_secret = secret
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
-        let http_client = reqwest::Client::builder()
-            .no_proxy()
-            .pool_idle_timeout(Duration::from_secs(15))
-            .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+        let http_client = match endpoint {
+            IpcEndpoint::Http(_) => Some(
+                reqwest::Client::builder()
+                    .no_proxy()
+                    .pool_idle_timeout(Duration::from_secs(15))
+                    .build()
+                    .unwrap_or_else(|_| reqwest::Client::new()),
+            ),
+            #[cfg(unix)]
+            IpcEndpoint::UnixSocket(_) => None,
+        };
         Self {
             endpoint,
             secret: cleaned_secret,
@@ -206,8 +213,12 @@ impl MihomoClient {
                         .await
                 }
                 IpcEndpoint::Http(base_url) => {
+                    let client = self
+                        .http_client
+                        .as_ref()
+                        .context("HTTP client not initialized for HTTP IPC endpoint")?;
                     let url = format!("{}{}", base_url.trim_end_matches('/'), path_and_query);
-                    let mut req = self.http_client.request(method.clone(), &url);
+                    let mut req = client.request(method.clone(), &url);
                     if let Some(token) = sec.filter(|s| !s.is_empty()) {
                         req = req.bearer_auth(token);
                     }
@@ -431,11 +442,40 @@ impl MihomoClient {
         Ok(())
     }
 
+    pub async fn get_cm_stats(&self) -> Result<CmStats> {
+        let bytes = self
+            .request_bytes(Method::GET, "/cm-stats", None, Duration::from_secs(3))
+            .await?;
+        parse_cm_stats_bytes(&bytes)
+    }
+
+    pub async fn get_proxy_addrs(&self) -> Result<BTreeMap<String, String>> {
+        let bytes = self
+            .request_bytes(Method::GET, "/cm-proxy-addrs", None, Duration::from_secs(4))
+            .await?;
+        parse_proxy_addrs_bytes(&bytes)
+    }
+
     pub async fn get_buffered_logs(&self) -> Result<(u64, Vec<LogEntry>)> {
         let bytes = self
             .request_bytes(Method::GET, "/cm-logs", None, Duration::from_secs(4))
             .await?;
         parse_buffered_logs_bytes(&bytes)
+    }
+
+    pub async fn get_buffered_logs_since(
+        &self,
+        since_seq: u64,
+    ) -> Result<(u64, Option<Vec<LogEntry>>)> {
+        let path = if since_seq > 0 {
+            format!("/cm-logs?since={since_seq}")
+        } else {
+            "/cm-logs".to_string()
+        };
+        let bytes = self
+            .request_bytes(Method::GET, &path, None, Duration::from_secs(4))
+            .await?;
+        parse_buffered_logs_since_bytes(&bytes)
     }
 
     /// Consumes a live Mihomo WebSocket telemetry stream (`/traffic`, `/memory`, `/logs`)

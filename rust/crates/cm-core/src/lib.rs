@@ -8,6 +8,7 @@ pub mod ipc;
 mod ipc_parse;
 mod nfa;
 pub mod per_app_presets;
+pub mod probe;
 pub mod profile;
 pub mod route_preview;
 pub mod security;
@@ -16,7 +17,7 @@ pub mod updater;
 
 pub use controller::{CoreController, VpnBackend};
 pub use ipc::{
-    generate_ipc_secret, IpcEndpoint, MihomoClient, DEFAULT_DELAY_CONCURRENCY,
+    generate_ipc_secret, CmStats, IpcEndpoint, MihomoClient, DEFAULT_DELAY_CONCURRENCY,
     MAX_CLOSED_CONNECTIONS, MAX_LOG_ENTRIES, MAX_TRAFFIC_POINTS,
 };
 pub use per_app_presets::{

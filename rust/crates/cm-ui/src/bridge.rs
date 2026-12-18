@@ -1,7 +1,8 @@
 use crate::format::{
-    format_delay_ms, format_display_with_iso, format_profile_meta, format_profile_quota,
-    format_uptime, int_to_mode, int_to_per_app_mode, int_to_theme, log_level_to_code, mode_to_int,
-    next_language, notice_duration_ms, notice_tone_to_int, parse_initial_locale,
+    delay_test_method_to_int, format_delay_ms, format_display_with_iso, format_profile_meta,
+    format_profile_quota, format_uptime, int_to_delay_test_method, int_to_mode,
+    int_to_per_app_mode, int_to_theme, log_level_to_code, mode_to_int, next_language,
+    normalize_delay_concurrency, notice_duration_ms, notice_tone_to_int, parse_initial_locale,
     parse_language_code, per_app_mode_to_int, rule_type_hue, theme_to_int,
     vpn_state_to_int_and_label,
 };
@@ -14,19 +15,56 @@ use cm_core::{
     APP_CURRENT_VERSION,
 };
 use cm_types::{
-    format_bytes, format_speed, AppConfig, AppLanguage, AppTheme, CoreCommand, NoticeTone,
-    OutboundMode, PerAppProxyMode, ProxyGroupView, ProxyNodeView, UiSnapshot, UpdateStatus,
+    format_bytes, format_speed, AppConfig, AppLanguage, AppTheme, ConnectionView, CoreCommand,
+    InstalledAppInfo, LogEntry, NoticeTone, OutboundMode, PerAppProxyMode, ProfileItem,
+    ProxyGroupView, ProxyNodeView, RuleView, UiSnapshot, UpdateStatus,
 };
 use parking_lot::Mutex;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 const BACK_DEBOUNCE_WINDOW: Duration = Duration::from_millis(200);
 const MAX_DISPLAY_RULES: usize = 400;
 const MAX_DISPLAY_LOGS: usize = 200;
+
+struct ProxySyncKey {
+    groups: Weak<Vec<ProxyGroupView>>,
+    groups_structure_epoch: u64,
+    delay_update_seq: u64,
+    view_rev: u64,
+}
+
+struct ProfilesSyncKey {
+    profiles: Weak<Vec<ProfileItem>>,
+    active_profile_id: Option<String>,
+    language: AppLanguage,
+}
+
+struct RulesSyncKey {
+    rules: Weak<Vec<RuleView>>,
+    view_rev: u64,
+}
+
+struct AppsSyncKey {
+    installed_apps: Weak<Vec<InstalledAppInfo>>,
+    view_rev: u64,
+}
+
+struct ConnectionsSyncKey {
+    connections: Weak<Vec<ConnectionView>>,
+}
+
+struct LogsSyncKey {
+    logs: Weak<VecDeque<LogEntry>>,
+    view_rev: u64,
+}
+
+fn weak_matches_arc<T>(weak: &Weak<T>, arc: &Arc<T>) -> bool {
+    weak.strong_count() > 0 && std::ptr::eq(weak.as_ptr(), Arc::as_ptr(arc))
+}
 
 pub struct UiLocalState {
     pub system_dark: bool,
@@ -40,10 +78,24 @@ pub struct UiLocalState {
     pub rule_search: String,
     pub app_search: String,
     pub app_show_system: bool,
+    pub last_installed_app_count: usize,
     pub log_level_filter: i32,
     pub last_notice_id: u64,
     pub local_notice_active: bool,
     pub last_back_press: Option<Instant>,
+    pub battery_checked_once: bool,
+    pub force_battery_check: bool,
+    pub models_evicted: bool,
+    pub proxy_view_rev: u64,
+    pub rule_view_rev: u64,
+    pub app_view_rev: u64,
+    pub log_view_rev: u64,
+    last_proxy_sync: Option<ProxySyncKey>,
+    last_profiles_sync: Option<ProfilesSyncKey>,
+    last_rules_sync: Option<RulesSyncKey>,
+    last_apps_sync: Option<AppsSyncKey>,
+    last_connections_sync: Option<ConnectionsSyncKey>,
+    last_logs_sync: Option<LogsSyncKey>,
     pub effective_config: AppConfig,
     pub last_synced_config: AppConfig,
     pub pending_config_target: Option<(AppConfig, Instant)>,
@@ -75,10 +127,24 @@ impl UiLocalState {
             rule_search: String::new(),
             app_search: String::new(),
             app_show_system: false,
+            last_installed_app_count: initial_snap.installed_apps.len(),
             log_level_filter: 0,
             last_notice_id: 0,
             local_notice_active: false,
             last_back_press: None,
+            battery_checked_once: false,
+            force_battery_check: false,
+            models_evicted: false,
+            proxy_view_rev: 0,
+            rule_view_rev: 0,
+            app_view_rev: 0,
+            log_view_rev: 0,
+            last_proxy_sync: None,
+            last_profiles_sync: None,
+            last_rules_sync: None,
+            last_apps_sync: None,
+            last_connections_sync: None,
+            last_logs_sync: None,
             effective_config,
             last_synced_config: initial_snap.app_config.clone(),
             pending_config_target: None,
@@ -129,6 +195,10 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
     window.set_hide_from_recents(st.effective_config.hide_from_recents);
     window.set_auto_check_update(st.effective_config.auto_check_update);
     window.set_allow_lan(st.effective_config.allow_lan);
+    window.set_delay_test_method(delay_test_method_to_int(
+        st.effective_config.delay_test_method,
+    ));
+    window.set_delay_test_concurrency(i32::from(st.effective_config.delay_test_concurrency));
 
     let port_str = st.effective_config.mixed_port.to_string();
     if window.get_mixed_port_text().as_str() != port_str {
@@ -487,11 +557,17 @@ pub fn sync_window_from_snapshot(
             st.last_synced_config = snap.app_config.clone();
             st.pending_config_target = None;
         } else if now.duration_since(issued_at) > Duration::from_secs(3) {
+            if st.effective_config.per_app_packages != snap.app_config.per_app_packages {
+                st.app_view_rev = st.app_view_rev.wrapping_add(1);
+            }
             st.effective_config = snap.app_config.clone();
             st.last_synced_config = snap.app_config.clone();
             st.pending_config_target = None;
         }
     } else if snap.app_config != st.last_synced_config {
+        if st.effective_config.per_app_packages != snap.app_config.per_app_packages {
+            st.app_view_rev = st.app_view_rev.wrapping_add(1);
+        }
         st.effective_config = snap.app_config.clone();
         st.last_synced_config = snap.app_config.clone();
     }
@@ -517,6 +593,7 @@ pub fn sync_window_from_snapshot(
         if let Some(first_visible) = snap.groups.iter().find(|g| !g.hidden) {
             st.expanded_groups.insert(first_visible.name.clone());
         }
+        st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
     }
 
     // Appearance, language & settings controls
@@ -562,8 +639,7 @@ pub fn sync_window_from_snapshot(
     window.set_up_speed_text(SharedString::from(format_speed(snap.up_bps)));
     window.set_core_ram_text(SharedString::from(format_bytes(snap.core_memory_bytes)));
 
-    let active_conns = snap.connections.iter().filter(|c| !c.closed).count();
-    window.set_active_connection_count(active_conns as i32);
+    window.set_active_connection_count(controller.active_connection_count() as i32);
 
     let active_profile_name = snap
         .active_profile_id
@@ -620,24 +696,71 @@ pub fn sync_window_from_snapshot(
         window.set_notice_elapsed_ms(0);
     }
 
-    // Proxies, profiles, rules, route preview, installed apps, diagnostics models
+    // Dirty-checked VecModels for proxies, profiles, rules, installed apps, connections, and logs
     let visible_group_count = snap.groups.iter().filter(|g| !g.hidden).count();
     window.set_total_group_count(visible_group_count as i32);
     window.set_proxy_sort_mode(st.proxy_sort_mode);
     window.set_proxy_hide_offline(st.proxy_hide_offline);
-    window.set_proxy_rows(ModelRc::from(Rc::new(VecModel::from(build_proxy_rows(
-        &snap, &st,
-    )))));
+    let proxy_dirty = st.models_evicted
+        || match st.last_proxy_sync {
+            Some(ref prev) => {
+                prev.groups_structure_epoch != snap.groups_structure_epoch
+                    || prev.delay_update_seq != snap.delay_update_seq
+                    || prev.view_rev != st.proxy_view_rev
+                    || !weak_matches_arc(&prev.groups, &snap.groups)
+            }
+            None => true,
+        };
+    if proxy_dirty {
+        window.set_proxy_rows(ModelRc::from(Rc::new(VecModel::from(build_proxy_rows(
+            &snap, &st,
+        )))));
+        st.last_proxy_sync = Some(ProxySyncKey {
+            groups: Arc::downgrade(&snap.groups),
+            groups_structure_epoch: snap.groups_structure_epoch,
+            delay_update_seq: snap.delay_update_seq,
+            view_rev: st.proxy_view_rev,
+        });
+    }
 
     window.set_total_profile_count(snap.profiles.len() as i32);
-    window.set_profiles(ModelRc::from(Rc::new(VecModel::from(build_profile_rows(
-        &snap, &st,
-    )))));
+    let profiles_dirty = st.models_evicted
+        || match st.last_profiles_sync {
+            Some(ref prev) => {
+                prev.active_profile_id != snap.active_profile_id
+                    || prev.language != st.effective_config.language
+                    || !weak_matches_arc(&prev.profiles, &snap.profiles)
+            }
+            None => true,
+        };
+    if profiles_dirty {
+        window.set_profiles(ModelRc::from(Rc::new(VecModel::from(build_profile_rows(
+            &snap, &st,
+        )))));
+        st.last_profiles_sync = Some(ProfilesSyncKey {
+            profiles: Arc::downgrade(&snap.profiles),
+            active_profile_id: snap.active_profile_id.clone(),
+            language: st.effective_config.language,
+        });
+    }
 
     window.set_total_rule_count(snap.rules.len() as i32);
-    window.set_rules(ModelRc::from(Rc::new(VecModel::from(build_rule_rows(
-        &snap, &st,
-    )))));
+    let rules_dirty = st.models_evicted
+        || match st.last_rules_sync {
+            Some(ref prev) => {
+                prev.view_rev != st.rule_view_rev || !weak_matches_arc(&prev.rules, &snap.rules)
+            }
+            None => true,
+        };
+    if rules_dirty {
+        window.set_rules(ModelRc::from(Rc::new(VecModel::from(build_rule_rows(
+            &snap, &st,
+        )))));
+        st.last_rules_sync = Some(RulesSyncKey {
+            rules: Arc::downgrade(&snap.rules),
+            view_rev: st.rule_view_rev,
+        });
+    }
 
     if let Some(ref rp) = snap.route_preview {
         let matched_badge = match rp.matched_rule_index {
@@ -671,31 +794,93 @@ pub fn sync_window_from_snapshot(
         window.set_route_matched_badge(SharedString::from(matched_badge));
         window.set_route_final_exit(SharedString::from(format_display_with_iso(&rp.final_exit)));
         window.set_route_hops(ModelRc::from(Rc::new(VecModel::from(hops))));
-    } else {
+    } else if window.get_route_preview_has_result() {
         window.set_route_preview_has_result(false);
         window.set_route_matched_badge(SharedString::default());
         window.set_route_final_exit(SharedString::default());
         window.set_route_hops(ModelRc::default());
     }
 
-    window.set_installed_app_count(snap.installed_apps.len() as i32);
+    if !snap.installed_apps.is_empty() {
+        st.last_installed_app_count = snap.installed_apps.len();
+    }
+    let displayed_app_count = if snap.installed_apps.is_empty() {
+        st.last_installed_app_count
+    } else {
+        snap.installed_apps.len()
+    };
+    window.set_installed_app_count(displayed_app_count as i32);
     window.set_app_show_system(st.app_show_system);
-    window.set_installed_apps(ModelRc::from(Rc::new(VecModel::from(
-        build_installed_app_rows(&snap, &st),
-    ))));
+    let apps_dirty = st.models_evicted
+        || match st.last_apps_sync {
+            Some(ref prev) => {
+                prev.view_rev != st.app_view_rev
+                    || !weak_matches_arc(&prev.installed_apps, &snap.installed_apps)
+            }
+            None => true,
+        };
+    if apps_dirty {
+        if snap.installed_apps.is_empty() {
+            window.set_installed_apps(ModelRc::default());
+        } else {
+            window.set_installed_apps(ModelRc::from(Rc::new(VecModel::from(
+                build_installed_app_rows(&snap, &st),
+            ))));
+        }
+        st.last_apps_sync = Some(AppsSyncKey {
+            installed_apps: Arc::downgrade(&snap.installed_apps),
+            view_rev: st.app_view_rev,
+        });
+    }
 
     window.set_log_filter(st.log_level_filter);
     window.set_total_log_count(snap.logs.len() as i32);
-    window.set_connections(ModelRc::from(Rc::new(VecModel::from(
-        build_connection_rows(&snap),
-    ))));
-    window.set_logs(ModelRc::from(Rc::new(VecModel::from(build_log_rows(
-        &snap,
-        st.log_level_filter,
-    )))));
+    if window.get_diagnostics_overlay_open() {
+        let connections_dirty = st.models_evicted
+            || match st.last_connections_sync {
+                Some(ref prev) => !weak_matches_arc(&prev.connections, &snap.connections),
+                None => true,
+            };
+        if connections_dirty {
+            window.set_connections(ModelRc::from(Rc::new(VecModel::from(
+                build_connection_rows(&snap),
+            ))));
+            st.last_connections_sync = Some(ConnectionsSyncKey {
+                connections: Arc::downgrade(&snap.connections),
+            });
+        }
+
+        let logs_dirty = st.models_evicted
+            || match st.last_logs_sync {
+                Some(ref prev) => {
+                    prev.view_rev != st.log_view_rev || !weak_matches_arc(&prev.logs, &snap.logs)
+                }
+                None => true,
+            };
+        if logs_dirty {
+            window.set_logs(ModelRc::from(Rc::new(VecModel::from(build_log_rows(
+                &snap,
+                st.log_level_filter,
+            )))));
+            st.last_logs_sync = Some(LogsSyncKey {
+                logs: Arc::downgrade(&snap.logs),
+                view_rev: st.log_view_rev,
+            });
+        }
+    }
+
+    st.models_evicted = false;
+    let should_check_battery =
+        !st.battery_checked_once || st.force_battery_check || window.get_active_tab() == 3;
+    if should_check_battery {
+        st.battery_checked_once = true;
+        st.force_battery_check = false;
+    }
 
     drop(st);
-    window.set_battery_exempt(platform.is_ignoring_battery_optimizations());
+    if should_check_battery {
+        window.set_battery_exempt(platform.is_ignoring_battery_optimizations());
+    }
     if let Some(hide) = hide_from_recents_sync {
         platform.set_hide_from_recents(hide);
     }
@@ -704,11 +889,59 @@ pub fn sync_window_from_snapshot(
     }
 }
 
+pub fn evict_background_caches_impl(window: &MainWindow, state: &Mutex<UiLocalState>) {
+    window.set_proxy_rows(ModelRc::default());
+    window.set_rules(ModelRc::default());
+    window.set_connections(ModelRc::default());
+    window.set_logs(ModelRc::default());
+    window.set_installed_apps(ModelRc::default());
+    let mut st = state.lock();
+    st.models_evicted = true;
+    st.last_proxy_sync = None;
+    st.last_rules_sync = None;
+    st.last_apps_sync = None;
+    st.last_connections_sync = None;
+    st.last_logs_sync = None;
+}
+
+fn close_diagnostics_overlay_impl(
+    window: &MainWindow,
+    controller: &CoreController,
+    state: &Mutex<UiLocalState>,
+) {
+    window.set_diagnostics_overlay_open(false);
+    controller.set_diagnostics_open(false);
+    window.set_connections(ModelRc::default());
+    window.set_logs(ModelRc::default());
+    let mut st = state.lock();
+    st.last_connections_sync = None;
+    st.last_logs_sync = None;
+}
+
+fn close_per_app_overlay_impl(
+    window: &MainWindow,
+    controller: &CoreController,
+    state: &Mutex<UiLocalState>,
+) {
+    window.set_per_app_overlay_open(false);
+    let current_count = controller.snapshot_clone().installed_apps.len();
+    {
+        let mut st = state.lock();
+        if current_count > 0 {
+            st.last_installed_app_count = current_count;
+        }
+        st.last_apps_sync = None;
+    }
+    window.set_installed_apps(ModelRc::default());
+    controller.clear_installed_apps();
+}
+
 /// 200 ms Back-button debounce (Android 14+ predictive/duplicate back event guard).
 /// Returns `true` if the back event was consumed by closing an overlay or returning to Tab 0 (Home);
 /// returns `false` if ignored by debounce or if already on root Home (after calling `platform.move_to_back()`).
 pub fn handle_back_pressed_impl(
     window: &MainWindow,
+    controller: &CoreController,
     platform: &dyn PlatformActions,
     state: &Mutex<UiLocalState>,
 ) -> bool {
@@ -724,11 +957,11 @@ pub fn handle_back_pressed_impl(
     }
 
     if window.get_diagnostics_overlay_open() {
-        window.set_diagnostics_overlay_open(false);
+        close_diagnostics_overlay_impl(window, controller, state);
         return true;
     }
     if window.get_per_app_overlay_open() {
-        window.set_per_app_overlay_open(false);
+        close_per_app_overlay_impl(window, controller, state);
         return true;
     }
     if window.get_active_tab() != 0 {
@@ -771,11 +1004,12 @@ pub fn wire_callbacks(
     // Back key -> 200ms debounced handler
     {
         let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
         window.on_back_pressed(move || {
             if let Some(w) = weak.upgrade() {
-                handle_back_pressed_impl(&w, platform.as_ref(), &state);
+                handle_back_pressed_impl(&w, &ctrl, platform.as_ref(), &state);
             }
         });
     }
@@ -879,7 +1113,11 @@ pub fn wire_callbacks(
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
         window.on_proxy_search_changed(move |query| {
-            state.lock().proxy_search = query.to_string();
+            {
+                let mut st = state.lock();
+                st.proxy_search = query.to_string();
+                st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
+            }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
@@ -895,6 +1133,7 @@ pub fn wire_callbacks(
             {
                 let mut st = state.lock();
                 st.proxy_sort_mode = (st.proxy_sort_mode + 1) % 3;
+                st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
             }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
@@ -911,6 +1150,7 @@ pub fn wire_callbacks(
             {
                 let mut st = state.lock();
                 st.proxy_hide_offline = !st.proxy_hide_offline;
+                st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
             }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
@@ -930,6 +1170,7 @@ pub fn wire_callbacks(
                 if !st.expanded_groups.remove(&g) {
                     st.expanded_groups.insert(g);
                 }
+                st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
             }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
@@ -1060,7 +1301,11 @@ pub fn wire_callbacks(
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
         window.on_rule_search_changed(move |query| {
-            state.lock().rule_search = query.to_string();
+            {
+                let mut st = state.lock();
+                st.rule_search = query.to_string();
+                st.rule_view_rev = st.rule_view_rev.wrapping_add(1);
+            }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
@@ -1097,8 +1342,21 @@ pub fn wire_callbacks(
 
     {
         let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
         window.on_open_per_app_picker(move || {
-            platform.load_installed_apps();
+            let include_system = state.lock().app_show_system;
+            platform.load_installed_apps_filtered(include_system);
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let state = Arc::clone(&state);
+        window.on_close_per_app_overlay(move || {
+            if let Some(w) = weak.upgrade() {
+                close_per_app_overlay_impl(&w, &ctrl, &state);
+            }
         });
     }
 
@@ -1108,7 +1366,11 @@ pub fn wire_callbacks(
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
         window.on_app_search_changed(move |query| {
-            state.lock().app_search = query.to_string();
+            {
+                let mut st = state.lock();
+                st.app_search = query.to_string();
+                st.app_view_rev = st.app_view_rev.wrapping_add(1);
+            }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
@@ -1121,9 +1383,14 @@ pub fn wire_callbacks(
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
         window.on_toggle_app_show_system(move || {
-            {
+            let now_show_system = {
                 let mut st = state.lock();
                 st.app_show_system = !st.app_show_system;
+                st.app_view_rev = st.app_view_rev.wrapping_add(1);
+                st.app_show_system
+            };
+            if now_show_system {
+                platform.load_installed_apps_filtered(true);
             }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
@@ -1133,8 +1400,10 @@ pub fn wire_callbacks(
 
     {
         let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
         window.on_reload_installed_apps(move || {
-            platform.load_installed_apps();
+            let include_system = state.lock().app_show_system;
+            platform.load_installed_apps_filtered(include_system);
         });
     }
 
@@ -1151,7 +1420,8 @@ pub fn wire_callbacks(
             let lang = state.lock().effective_config.language;
 
             if preset_id != 3 && snap.installed_apps.is_empty() {
-                platform.load_installed_apps();
+                let include_system = state.lock().app_show_system;
+                platform.load_installed_apps_filtered(include_system);
                 let msg = match lang {
                     AppLanguage::En => "Loading installed apps, please try again shortly",
                     AppLanguage::Ja => {
@@ -1171,6 +1441,10 @@ pub fn wire_callbacks(
                         cfg.per_app_mode = PerAppProxyMode::Allowlist;
                         cfg.per_app_packages = selected;
                     });
+                    {
+                        let mut st = state.lock();
+                        st.app_view_rev = st.app_view_rev.wrapping_add(1);
+                    }
                     sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
                     let msg = match lang {
                         AppLanguage::En => {
@@ -1192,6 +1466,10 @@ pub fn wire_callbacks(
                         cfg.per_app_mode = PerAppProxyMode::Disallowlist;
                         cfg.per_app_packages = bypassed;
                     });
+                    {
+                        let mut st = state.lock();
+                        st.app_view_rev = st.app_view_rev.wrapping_add(1);
+                    }
                     sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
                     let msg = match lang {
                         AppLanguage::En => {
@@ -1227,6 +1505,10 @@ pub fn wire_callbacks(
                         count = next.len();
                         cfg.per_app_packages = next;
                     });
+                    {
+                        let mut st = state.lock();
+                        st.app_view_rev = st.app_view_rev.wrapping_add(1);
+                    }
                     sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
                     let msg = match lang {
                         AppLanguage::En => format!("Inverted selection ({count} selected)"),
@@ -1239,6 +1521,10 @@ pub fn wire_callbacks(
                     mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
                         cfg.per_app_packages.clear();
                     });
+                    {
+                        let mut st = state.lock();
+                        st.app_view_rev = st.app_view_rev.wrapping_add(1);
+                    }
                     sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
                     let msg = match lang {
                         AppLanguage::En => "Cleared all selected apps",
@@ -1267,6 +1553,10 @@ pub fn wire_callbacks(
                         cfg.per_app_packages.sort();
                     }
                 });
+                {
+                    let mut st = state.lock();
+                    st.app_view_rev = st.app_view_rev.wrapping_add(1);
+                }
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
         });
@@ -1396,6 +1686,36 @@ pub fn wire_callbacks(
         let ctrl = Arc::clone(&controller);
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
+        window.on_set_delay_test_method(move |method_idx| {
+            if let Some(w) = weak.upgrade() {
+                let method = int_to_delay_test_method(method_idx);
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.delay_test_method = method;
+                });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_delay_test_concurrency(move |raw| {
+            if let Some(w) = weak.upgrade() {
+                let concurrency = normalize_delay_concurrency(raw);
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.delay_test_concurrency = concurrency;
+                });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
         window.on_set_theme_mode(move |mode_idx| {
             if let Some(w) = weak.upgrade() {
                 let theme = int_to_theme(mode_idx);
@@ -1485,7 +1805,11 @@ pub fn wire_callbacks(
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
         window.on_set_log_filter(move |filter| {
-            state.lock().log_level_filter = filter;
+            {
+                let mut st = state.lock();
+                st.log_level_filter = filter;
+                st.log_view_rev = st.log_view_rev.wrapping_add(1);
+            }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
@@ -1493,9 +1817,32 @@ pub fn wire_callbacks(
     }
 
     {
+        let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
         window.on_refresh_diagnostics(move || {
+            ctrl.set_diagnostics_open(true);
+            {
+                let mut st = state.lock();
+                st.last_connections_sync = None;
+                st.last_logs_sync = None;
+            }
+            if let Some(w) = weak.upgrade() {
+                sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+            }
             ctrl.dispatch(CoreCommand::RefreshAll);
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let state = Arc::clone(&state);
+        window.on_close_diagnostics_overlay(move || {
+            if let Some(w) = weak.upgrade() {
+                close_diagnostics_overlay_impl(&w, &ctrl, &state);
+            }
         });
     }
 }

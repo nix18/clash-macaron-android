@@ -21,6 +21,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -48,6 +49,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class ClashVpnService : VpnService() {
     companion object {
@@ -60,7 +62,10 @@ class ClashVpnService : VpnService() {
         private const val NOTIF_REQ_MODE_GLOBAL = 12
         private const val NOTIF_REQ_MODE_DIRECT = 13
 
-        private const val TUN_MTU = 9000
+        private const val TUN_MTU = 1500
+        private const val MAX_CACHE_DB_BYTES = 4L * 1024L * 1024L
+        private const val CORE_GC_TRIM_MIN_INTERVAL_MS = 30_000L
+        private const val CORE_GC_SCREEN_OFF_MIN_INTERVAL_MS = 90_000L
         private const val TUN_IPV4_ADDR = "172.19.0.1"
         private const val TUN_IPV4_PREFIX = 30
         private const val TUN_IPV4_DNS = "172.19.0.2"
@@ -166,10 +171,35 @@ class ClashVpnService : VpnService() {
     private var lastAppliedUnderlyingIds: List<Long> = emptyList()
 
     private val screenInteractive = AtomicBoolean(true)
+    private val lastCoreGcElapsedMs = AtomicLong(0L)
     private var screenReceiverRegistered = false
     private val notifWakeChannel = Channel<Unit>(Channel.CONFLATED)
     private var notifTickerJob: Job? = null
     private var lastNotifKey: String = ""
+
+    private val openActivityPendingIntent: PendingIntent by lazy {
+        val openIntent = Intent(this, ClashActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        PendingIntent.getActivity(
+            this,
+            NOTIF_REQ_OPEN,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private val ruleModePendingIntent: PendingIntent by lazy {
+        buildModeActionPendingIntent(NOTIF_REQ_MODE_RULE, "rule")
+    }
+
+    private val globalModePendingIntent: PendingIntent by lazy {
+        buildModeActionPendingIntent(NOTIF_REQ_MODE_GLOBAL, "global")
+    }
+
+    private val directModePendingIntent: PendingIntent by lazy {
+        buildModeActionPendingIntent(NOTIF_REQ_MODE_DIRECT, "direct")
+    }
 
     @Volatile
     private var coreInitialized = false
@@ -186,6 +216,9 @@ class ClashVpnService : VpnService() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenInteractive.set(false)
+                    if (isRunning) {
+                        triggerCoreGc(minIntervalMs = CORE_GC_SCREEN_OFF_MIN_INTERVAL_MS)
+                    }
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     screenInteractive.set(true)
@@ -307,14 +340,33 @@ class ClashVpnService : VpnService() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (!destroyed.get() && coreInitialized) {
-            serviceScope.launch {
-                if (!destroyed.get() && coreInitialized) {
-                    try {
-                        ClashCoreBridge.nativeForceGc()
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "nativeForceGc failed during onTrimMemory", t)
-                    }
+        triggerCoreGc(minIntervalMs = CORE_GC_TRIM_MIN_INTERVAL_MS)
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        triggerCoreGc(minIntervalMs = CORE_GC_TRIM_MIN_INTERVAL_MS)
+    }
+
+    private fun triggerCoreGc(minIntervalMs: Long = CORE_GC_TRIM_MIN_INTERVAL_MS) {
+        if (destroyed.get() || !coreInitialized) return
+        val now = SystemClock.elapsedRealtime()
+        while (true) {
+            val prev = lastCoreGcElapsedMs.get()
+            if (prev > 0L && (now - prev) < minIntervalMs) {
+                return
+            }
+            if (lastCoreGcElapsedMs.compareAndSet(prev, now)) {
+                break
+            }
+        }
+        serviceScope.launch {
+            if (!destroyed.get() && coreInitialized) {
+                try {
+                    ClashCoreBridge.nativeForceGc()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "nativeForceGc failed", t)
                 }
             }
         }
@@ -409,11 +461,11 @@ class ClashVpnService : VpnService() {
             if (!configFile.isFile) {
                 throw IllegalStateException("Config file not found: ${params.configPath}")
             }
-            val configYamlUtf8 = configFile.readBytes()
 
             val homeDir = File(noBackupFilesDir, "work").apply { mkdirs() }
             ensureBundledGeoData(homeDir)
             if (!coreInitialized) {
+                pruneOversizedCacheDb(homeDir)
                 val initErr = ClashCoreBridge.nativeInit(homeDir.absolutePath)
                 if (initErr.isNotEmpty()) {
                     throw IllegalStateException("Core init failed: $initErr")
@@ -447,17 +499,13 @@ class ClashVpnService : VpnService() {
             } else {
                 params
             }
-            val effectiveConfigUtf8 = if (effectiveMixedPort != params.mixedPort) {
-                overrideMixedPortInYaml(configYamlUtf8, effectiveMixedPort)
-            } else {
-                configYamlUtf8
-            }
 
             coreActive = true
-            val startCoreErr = ClashCoreBridge.nativeStartCore(
-                effectiveConfigUtf8,
-                effectiveParams.socketPath,
-                effectiveParams.secret,
+            val startCoreErr = startCoreWithConfig(
+                configFile = configFile,
+                socketPath = effectiveParams.socketPath,
+                secret = effectiveParams.secret,
+                overrideMixedPort = if (effectiveMixedPort != params.mixedPort) effectiveMixedPort else null,
             )
             if (startCoreErr.isNotEmpty()) {
                 throw IllegalStateException("Start core failed: $startCoreErr")
@@ -714,16 +762,17 @@ class ClashVpnService : VpnService() {
 
         when (params.perAppMode.lowercase(Locale.ROOT)) {
             "whitelist" -> {
-                val allowed = packages.filter { it != packageName }
-                if (allowed.isNotEmpty()) {
-                    for (pkg in allowed) {
-                        try {
-                            builder.addAllowedApplication(pkg)
-                        } catch (_: PackageManager.NameNotFoundException) {
-                            Log.w(TAG, "Whitelist package not installed: $pkg")
-                        }
+                var addedCount = 0
+                for (pkg in packages) {
+                    if (pkg == packageName) continue
+                    try {
+                        builder.addAllowedApplication(pkg)
+                        addedCount++
+                    } catch (_: PackageManager.NameNotFoundException) {
+                        Log.w(TAG, "Whitelist package not installed: $pkg")
                     }
-                } else {
+                }
+                if (addedCount == 0) {
                     try {
                         builder.addDisallowedApplication(packageName)
                     } catch (_: PackageManager.NameNotFoundException) {
@@ -753,6 +802,35 @@ class ClashVpnService : VpnService() {
         }
 
         return builder
+    }
+
+    private fun startCoreWithConfig(
+        configFile: File,
+        socketPath: String,
+        secret: String,
+        overrideMixedPort: Int?,
+    ): String {
+        val rawConfigUtf8 = configFile.readBytes()
+        val effectiveConfigUtf8 = if (overrideMixedPort != null) {
+            overrideMixedPortInYaml(rawConfigUtf8, overrideMixedPort)
+        } else {
+            rawConfigUtf8
+        }
+        return ClashCoreBridge.nativeStartCore(effectiveConfigUtf8, socketPath, secret)
+    }
+
+    private fun pruneOversizedCacheDb(homeDir: File) {
+        try {
+            val cacheDb = File(homeDir, "cache.db")
+            if (cacheDb.isFile && cacheDb.length() > MAX_CACHE_DB_BYTES) {
+                val sizeBytes = cacheDb.length()
+                if (cacheDb.delete()) {
+                    Log.i(TAG, "Pruned oversized cache.db ($sizeBytes bytes > $MAX_CACHE_DB_BYTES)")
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to prune cache.db", t)
+        }
     }
 
     private fun ensureBundledGeoData(homeDir: File) {
@@ -1248,18 +1326,6 @@ class ClashVpnService : VpnService() {
             formatBytesCompact(upTotal),
         )
 
-    private fun buildOpenActivityPendingIntent(): PendingIntent {
-        val openIntent = Intent(this, ClashActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        return PendingIntent.getActivity(
-            this,
-            NOTIF_REQ_OPEN,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-    }
-
     private fun buildModeActionPendingIntent(requestCode: Int, mode: String): PendingIntent =
         PendingIntent.getService(
             this,
@@ -1301,7 +1367,7 @@ class ClashVpnService : VpnService() {
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(buildOpenActivityPendingIntent())
+            .setContentIntent(openActivityPendingIntent)
             .addAction(0, getString(R.string.vpn_action_stop), stopPending)
             .build()
     }
@@ -1333,10 +1399,10 @@ class ClashVpnService : VpnService() {
             .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .setContentIntent(buildOpenActivityPendingIntent())
-            .addAction(0, ruleLabel, buildModeActionPendingIntent(NOTIF_REQ_MODE_RULE, "rule"))
-            .addAction(0, globalLabel, buildModeActionPendingIntent(NOTIF_REQ_MODE_GLOBAL, "global"))
-            .addAction(0, directLabel, buildModeActionPendingIntent(NOTIF_REQ_MODE_DIRECT, "direct"))
+            .setContentIntent(openActivityPendingIntent)
+            .addAction(0, ruleLabel, ruleModePendingIntent)
+            .addAction(0, globalLabel, globalModePendingIntent)
+            .addAction(0, directLabel, directModePendingIntent)
             .build()
     }
 

@@ -8,17 +8,17 @@ use crate::ipc::{
 use crate::profile;
 use anyhow::Result;
 use cm_types::{
-    AppConfig, ControledMihomoConfig, CoreCommand, InstalledAppInfo, NoticeBanner, NoticeTone,
-    OutboundMode, ProfileConfig, TrafficPoint, UiSnapshot, VpnRuntimeState,
+    AppConfig, ControledMihomoConfig, CoreCommand, DelayTestMethod, InstalledAppInfo, NoticeBanner,
+    NoticeTone, OutboundMode, ProfileConfig, TrafficPoint, UiSnapshot, VpnRuntimeState,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::{de::DeserializeOwned, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify, Semaphore};
 
 const TELEMETRY_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -60,6 +60,11 @@ pub(crate) struct SharedState {
     pub(crate) pending_apply_saved_selections: AtomicBool,
     pub(crate) last_buffered_log_seq: AtomicU64,
     pub(crate) using_buffered_logs: AtomicBool,
+    pub(crate) using_cm_stats: AtomicBool,
+    pub(crate) diagnostics_open: AtomicBool,
+    pub(crate) diagnostics_wake: Notify,
+    pub(crate) active_conn_count: AtomicUsize,
+    pub(crate) single_probe_sem: Arc<Semaphore>,
     pub(crate) live_client: RwLock<Option<MihomoClient>>,
     pub(crate) ipc_secret: RwLock<Option<String>>,
     pub(crate) vpn_started_at: Mutex<Option<Instant>>,
@@ -110,6 +115,10 @@ impl SharedState {
         self.stop_live_ws_streams();
         *self.live_client.write() = None;
         *self.vpn_started_at.lock() = None;
+        self.using_cm_stats.store(false, Ordering::Release);
+        self.using_buffered_logs.store(false, Ordering::Relaxed);
+        self.last_buffered_log_seq.store(0, Ordering::Relaxed);
+        self.active_conn_count.store(0, Ordering::Relaxed);
         self.conn_tracker.lock().reset();
         {
             let mut snap = self.snapshot.write();
@@ -227,12 +236,26 @@ impl SharedState {
 
     /// Merges live Mihomo delay history with our cached offline/prior measurements so
     /// connecting the VPN, switching outbound modes, or refreshing never wipes tested delays.
+    /// When using TCPing or ICMP Ping, valid non-expired local readings take precedence over
+    /// Mihomo's `/proxies` URL-test history.
     pub(crate) fn merge_and_record_delays(&self, groups: &mut [cm_types::ProxyGroupView]) {
+        let prefer_local_cache =
+            self.snapshot.read().app_config.delay_test_method != DelayTestMethod::UrlTest;
         let now = profile::now_unix_secs();
         let mut cache = self.delay_cache.lock();
         let mut cache_updated = false;
         for g in groups.iter_mut() {
             for node in &mut g.all {
+                let valid_cached = cache.get(&node.name).copied().filter(|entry| {
+                    now.saturating_sub(entry.updated_at) <= dirs::DELAY_CACHE_TTL_SECS
+                });
+                if prefer_local_cache {
+                    if let Some(entry) = valid_cached {
+                        node.delay_ms = entry.delay_ms;
+                        node.alive = entry.alive;
+                        continue;
+                    }
+                }
                 if node.delay_ms.is_some() {
                     let prev = cache.get(&node.name).copied();
                     if prev.map(|p| (p.delay_ms, p.alive)) != Some((node.delay_ms, node.alive)) {
@@ -246,11 +269,9 @@ impl SharedState {
                         );
                         cache_updated = true;
                     }
-                } else if let Some(entry) = cache.get(&node.name).copied() {
-                    if now.saturating_sub(entry.updated_at) <= dirs::DELAY_CACHE_TTL_SECS {
-                        node.delay_ms = entry.delay_ms;
-                        node.alive = entry.alive;
-                    }
+                } else if let Some(entry) = valid_cached {
+                    node.delay_ms = entry.delay_ms;
+                    node.alive = entry.alive;
                 }
             }
         }
@@ -385,8 +406,33 @@ impl SharedState {
         let version_res = client.get_version().await;
         let proxies_res = client.get_proxies(effective_mode, &ordered).await;
         let rules_res = client.get_rules().await;
-        let conns_res = client.get_connections().await;
-        let logs_res = client.get_buffered_logs().await;
+        let stats_res = client.get_cm_stats().await;
+        let diag_open = self.diagnostics_open.load(Ordering::Acquire);
+
+        let (conns_res, logs_res) = if stats_res.is_ok() {
+            if !self.using_cm_stats.swap(true, Ordering::AcqRel) {
+                self.stop_live_ws_streams();
+            }
+            if diag_open {
+                let last_seq = self.last_buffered_log_seq.load(Ordering::Relaxed);
+                let effective_since = if self.snapshot.read().logs.is_empty() {
+                    0
+                } else {
+                    last_seq
+                };
+                (
+                    Some(client.get_connections().await),
+                    Some(client.get_buffered_logs_since(effective_since).await),
+                )
+            } else {
+                (None, None)
+            }
+        } else {
+            (
+                Some(client.get_connections().await),
+                Some(client.get_buffered_logs_since(0).await),
+            )
+        };
 
         let mut updated = configs_res.is_ok();
         let proxies_res = proxies_res.map(|mut groups| {
@@ -398,6 +444,13 @@ impl SharedState {
             let mut snap = self.snapshot.write();
             if let Ok(ver) = version_res {
                 snap.core_version = ver;
+                updated = true;
+            }
+            if let Ok(stats) = stats_res {
+                self.active_conn_count.store(stats.conns, Ordering::Relaxed);
+                snap.core_memory_bytes = stats.inuse;
+                snap.up_bps = stats.up;
+                snap.down_bps = stats.down;
                 updated = true;
             }
             if let Ok(groups) = proxies_res {
@@ -418,15 +471,22 @@ impl SharedState {
                 snap.rules = Arc::new(rules);
                 updated = true;
             }
-            if let Ok(conns) = conns_res {
+            if let Some(Ok(conns)) = conns_res {
                 let reconciled = self.conn_tracker.lock().reconcile(conns, Instant::now());
+                if stats_res.is_err() {
+                    let active_count = reconciled.iter().filter(|c| !c.closed).count();
+                    self.active_conn_count
+                        .store(active_count, Ordering::Relaxed);
+                }
                 snap.connections = Arc::new(reconciled);
                 updated = true;
             }
-            if let Ok((seq, entries)) = logs_res {
+            if let Some(Ok((seq, entries_opt))) = logs_res {
                 self.using_buffered_logs.store(true, Ordering::Relaxed);
                 self.last_buffered_log_seq.store(seq, Ordering::Relaxed);
-                snap.logs = Arc::new(entries.into_iter().collect());
+                if let Some(entries) = entries_opt {
+                    snap.logs = Arc::new(entries.into_iter().collect());
+                }
                 updated = true;
             }
         }
@@ -522,6 +582,11 @@ impl CoreController {
             pending_apply_saved_selections: AtomicBool::new(false),
             last_buffered_log_seq: AtomicU64::new(0),
             using_buffered_logs: AtomicBool::new(false),
+            using_cm_stats: AtomicBool::new(false),
+            diagnostics_open: AtomicBool::new(false),
+            diagnostics_wake: Notify::new(),
+            active_conn_count: AtomicUsize::new(0),
+            single_probe_sem: Arc::new(Semaphore::new(16)),
             live_client: RwLock::new(None),
             ipc_secret: RwLock::new(None),
             vpn_started_at: Mutex::new(None),
@@ -609,6 +674,49 @@ impl CoreController {
         self.shared.notify_ui();
     }
 
+    /// Releases cached installed app metadata when the Per-App Proxy overlay closes.
+    pub fn clear_installed_apps(&self) {
+        self.shared.snapshot.write().installed_apps = Arc::new(Vec::new());
+        self.shared.notify_ui();
+    }
+
+    /// Controls whether heavy diagnostics telemetry (`/connections` + `/cm-logs`) is polled.
+    /// Flipping to `true` immediately wakes a live diagnostics refresh when connected;
+    /// flipping to `false` clears retained closed-connection history to release RAM.
+    pub fn set_diagnostics_open(&self, open: bool) {
+        let prev = self.shared.diagnostics_open.swap(open, Ordering::AcqRel);
+        if open {
+            if self.shared.live_client().is_some() {
+                self.shared.diagnostics_wake.notify_one();
+            }
+        } else if prev {
+            self.shared.conn_tracker.lock().clear_closed();
+            let trimmed = {
+                let mut snap = self.shared.snapshot.write();
+                if snap.connections.iter().any(|c| c.closed) {
+                    let active_only: Vec<_> = snap
+                        .connections
+                        .iter()
+                        .filter(|c| !c.closed)
+                        .cloned()
+                        .collect();
+                    snap.connections = Arc::new(active_only);
+                    true
+                } else {
+                    false
+                }
+            };
+            if trimmed {
+                self.shared.notify_ui();
+            }
+        }
+    }
+
+    /// Returns the most recently observed active connection count (from `/cm-stats` or `/connections`).
+    pub fn active_connection_count(&self) -> usize {
+        self.shared.active_conn_count.load(Ordering::Relaxed)
+    }
+
     /// Synchronizes an externally-applied outbound mode (e.g., status bar notification action)
     /// into persisted config and UI snapshot without re-patching Mihomo.
     pub fn sync_external_mode(&self, mode: OutboundMode) {
@@ -653,6 +761,8 @@ impl CoreController {
         let started_instant = Instant::now()
             .checked_sub(Duration::from_secs(elapsed_secs))
             .unwrap_or_else(Instant::now);
+        self.shared.using_cm_stats.store(false, Ordering::Release);
+        self.shared.active_conn_count.store(0, Ordering::Relaxed);
         self.shared
             .using_buffered_logs
             .store(false, Ordering::Relaxed);
@@ -668,63 +778,65 @@ impl CoreController {
         }
         self.shared.notify_ui();
 
-        let (ws_stop_tx, ws_stop_rx) = watch::channel(false);
-        *self.shared.ws_stop_tx.lock() = Some(ws_stop_tx);
-        let global_stop_rx = self.stop_tx.subscribe();
+        #[cfg(unix)]
+        let is_uds = matches!(client.endpoint(), IpcEndpoint::UnixSocket(_));
+        #[cfg(not(unix))]
+        let is_uds = false;
 
-        let mem_shared = Arc::clone(&self.shared);
-        let mem_client = client.clone();
-        let mem_session_rx = ws_stop_rx.clone();
-        let mem_global_rx = global_stop_rx.clone();
-        self.runtime_handle.spawn(async move {
-            run_hibernation_aware_ws_loop(
-                mem_shared,
-                mem_client,
-                "/memory".to_string(),
-                mem_session_rx,
-                mem_global_rx,
-                |shared, frame| {
-                    if let Some(inuse) = parse_memory_frame(frame) {
-                        shared.snapshot.write().core_memory_bytes = inuse;
-                        shared.notify_ui_throttled();
-                    }
-                },
-            )
-            .await;
-        });
+        // Android UDS exposes `/cm-stats` and `/cm-logs?since=`, avoiding idle `/memory` & `/logs`
+        // WebSockets. On HTTP endpoints (desktop/mock tests), probe `/cm-stats` first and fall
+        // back to legacy WebSockets when unsupported.
+        if !is_uds {
+            let (ws_stop_tx, ws_stop_rx) = watch::channel(false);
+            *self.shared.ws_stop_tx.lock() = Some(ws_stop_tx);
+            let global_stop_rx = self.stop_tx.subscribe();
+            let log_level = {
+                let raw = self.shared.mihomo_cfg.lock().log_level.clone();
+                match raw.trim().to_ascii_lowercase().as_str() {
+                    "debug" => "debug",
+                    "warn" | "warning" => "warning",
+                    "err" | "error" => "error",
+                    _ => "info",
+                }
+            };
 
-        let log_level = {
-            let raw = self.shared.mihomo_cfg.lock().log_level.clone();
-            match raw.trim().to_ascii_lowercase().as_str() {
-                "debug" => "debug",
-                "warn" | "warning" => "warning",
-                "err" | "error" => "error",
-                _ => "info",
-            }
-        };
-        let logs_shared = Arc::clone(&self.shared);
-        self.runtime_handle.spawn(async move {
-            run_hibernation_aware_ws_loop(
-                logs_shared,
-                client,
-                format!("/logs?level={log_level}"),
-                ws_stop_rx,
-                global_stop_rx,
-                |shared, frame| {
-                    if shared.using_buffered_logs.load(Ordering::Relaxed) {
+            let probe_shared = Arc::clone(&self.shared);
+            let probe_client = client.clone();
+            let rt_handle = self.runtime_handle.clone();
+            self.runtime_handle.spawn(async move {
+                if *ws_stop_rx.borrow() || *global_stop_rx.borrow() {
+                    return;
+                }
+                if let Ok(stats) = probe_client.get_cm_stats().await {
+                    if *ws_stop_rx.borrow() || *global_stop_rx.borrow() {
                         return;
                     }
-                    if let Some(entry) = parse_log_frame(frame, format_utc_hms()) {
-                        {
-                            let mut snap = shared.snapshot.write();
-                            push_log_entry_bounded(&mut snap, entry);
-                        }
-                        shared.notify_ui_throttled();
+                    probe_shared.using_cm_stats.store(true, Ordering::Release);
+                    probe_shared
+                        .active_conn_count
+                        .store(stats.conns, Ordering::Relaxed);
+                    {
+                        let mut snap = probe_shared.snapshot.write();
+                        snap.core_memory_bytes = stats.inuse;
+                        snap.up_bps = stats.up;
+                        snap.down_bps = stats.down;
                     }
-                },
-            )
-            .await;
-        });
+                    probe_shared.notify_ui();
+                    return;
+                }
+                if *ws_stop_rx.borrow() || *global_stop_rx.borrow() {
+                    return;
+                }
+                spawn_legacy_ws_streams(
+                    &rt_handle,
+                    probe_shared,
+                    probe_client,
+                    log_level,
+                    ws_stop_rx,
+                    global_stop_rx,
+                );
+            });
+        }
 
         self.dispatch(CoreCommand::RefreshAll);
     }
@@ -746,6 +858,59 @@ impl Drop for CoreController {
         self.shared.stop_live_ws_streams();
         let _ = self.stop_tx.send(true);
     }
+}
+
+fn spawn_legacy_ws_streams(
+    handle: &tokio::runtime::Handle,
+    shared: Arc<SharedState>,
+    client: MihomoClient,
+    log_level: &'static str,
+    ws_stop_rx: watch::Receiver<bool>,
+    global_stop_rx: watch::Receiver<bool>,
+) {
+    let mem_shared = Arc::clone(&shared);
+    let mem_client = client.clone();
+    let mem_session_rx = ws_stop_rx.clone();
+    let mem_global_rx = global_stop_rx.clone();
+    handle.spawn(async move {
+        run_hibernation_aware_ws_loop(
+            mem_shared,
+            mem_client,
+            "/memory".to_string(),
+            mem_session_rx,
+            mem_global_rx,
+            |shared, frame| {
+                if let Some(inuse) = parse_memory_frame(frame) {
+                    shared.snapshot.write().core_memory_bytes = inuse;
+                    shared.notify_ui_throttled();
+                }
+            },
+        )
+        .await;
+    });
+
+    handle.spawn(async move {
+        run_hibernation_aware_ws_loop(
+            shared,
+            client,
+            format!("/logs?level={log_level}"),
+            ws_stop_rx,
+            global_stop_rx,
+            |shared, frame| {
+                if shared.using_buffered_logs.load(Ordering::Relaxed) {
+                    return;
+                }
+                if let Some(entry) = parse_log_frame(frame, format_utc_hms()) {
+                    {
+                        let mut snap = shared.snapshot.write();
+                        push_log_entry_bounded(&mut snap, entry);
+                    }
+                    shared.notify_ui_throttled();
+                }
+            },
+        )
+        .await;
+    });
 }
 
 fn format_utc_hms() -> String {
@@ -882,54 +1047,132 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
     tick.tick().await;
 
     loop {
-        tokio::select! {
+        let woke_for_diag = tokio::select! {
             changed = stop_rx.changed() => {
                 if changed.is_err() || *stop_rx.borrow() {
                     break;
                 }
+                continue;
             }
-            _ = tick.tick() => {
-                if shared.ui_hibernating.load(Ordering::Relaxed) {
-                    continue;
-                }
-                let Some(client) = shared.live_client() else {
-                    continue;
+            _ = shared.diagnostics_wake.notified() => true,
+            _ = tick.tick() => false,
+        };
+
+        if !woke_for_diag && shared.ui_hibernating.load(Ordering::Relaxed) {
+            continue;
+        }
+        let Some(client) = shared.live_client() else {
+            continue;
+        };
+        if !shared.snapshot.read().vpn_state.is_running() {
+            continue;
+        }
+
+        let uptime = shared
+            .vpn_started_at
+            .lock()
+            .map(|started| started.elapsed().as_secs())
+            .unwrap_or(0);
+
+        let diag_open = shared.diagnostics_open.load(Ordering::Acquire);
+
+        if let Ok(stats) = client.get_cm_stats().await {
+            if !shared.using_cm_stats.swap(true, Ordering::AcqRel) {
+                shared.stop_live_ws_streams();
+            }
+            shared
+                .active_conn_count
+                .store(stats.conns, Ordering::Relaxed);
+
+            let (conns_opt, logs_opt) = if diag_open {
+                let conns = client.get_connections().await.ok();
+                let last_seq = shared.last_buffered_log_seq.load(Ordering::Relaxed);
+                let logs_empty = shared.snapshot.read().logs.is_empty();
+                let need_logs =
+                    woke_for_diag || stats.log_seq != last_seq || (stats.log_seq > 0 && logs_empty);
+                let logs = if need_logs {
+                    let effective_since = if logs_empty { 0 } else { last_seq };
+                    client.get_buffered_logs_since(effective_since).await.ok()
+                } else {
+                    None
                 };
-                if !shared.snapshot.read().vpn_state.is_running() {
-                    continue;
+                (conns, logs)
+            } else {
+                (None, None)
+            };
+
+            let mut snap = shared.snapshot.write();
+            snap.uptime_secs = uptime;
+            snap.core_memory_bytes = stats.inuse;
+            if woke_for_diag {
+                snap.up_bps = stats.up;
+                snap.down_bps = stats.down;
+            } else {
+                push_traffic_point_bounded(
+                    &mut snap,
+                    TrafficPoint {
+                        up_bps: stats.up,
+                        down_bps: stats.down,
+                    },
+                );
+            }
+            if let Some(conns) = conns_opt {
+                let reconciled = shared.conn_tracker.lock().reconcile(conns, Instant::now());
+                snap.connections = Arc::new(reconciled);
+            }
+            if let Some((seq, entries_opt)) = logs_opt {
+                shared.using_buffered_logs.store(true, Ordering::Relaxed);
+                shared.last_buffered_log_seq.store(seq, Ordering::Relaxed);
+                if let Some(entries) = entries_opt {
+                    snap.logs = Arc::new(entries.into_iter().collect());
                 }
+            }
+            drop(snap);
+            shared.notify_ui();
+        } else {
+            let conns_opt = client.get_connections().await.ok();
+            let last_seq = shared.last_buffered_log_seq.load(Ordering::Relaxed);
+            let logs_empty = shared.snapshot.read().logs.is_empty();
+            let effective_since = if logs_empty { 0 } else { last_seq };
+            let logs_opt = client.get_buffered_logs_since(effective_since).await.ok();
 
-                let uptime = shared
-                    .vpn_started_at
-                    .lock()
-                    .map(|started| started.elapsed().as_secs())
-                    .unwrap_or(0);
-
-                let conns_opt = client.get_connections().await.ok();
-                let logs_opt = client.get_buffered_logs().await.ok();
-                let mut snap = shared.snapshot.write();
-                snap.uptime_secs = uptime;
-                if let Some(conns) = conns_opt {
-                    let reconciled = shared.conn_tracker.lock().reconcile(conns, Instant::now());
-                    let (up_bps, down_bps) = reconciled
+            let mut snap = shared.snapshot.write();
+            snap.uptime_secs = uptime;
+            if let Some(conns) = conns_opt {
+                let reconciled = shared.conn_tracker.lock().reconcile(conns, Instant::now());
+                let active_count = reconciled.iter().filter(|c| !c.closed).count();
+                shared
+                    .active_conn_count
+                    .store(active_count, Ordering::Relaxed);
+                let (up_bps, down_bps) =
+                    reconciled
                         .iter()
                         .filter(|c| !c.closed)
                         .fold((0u64, 0u64), |(u, d), c| {
-                            (u.saturating_add(c.upload_speed), d.saturating_add(c.download_speed))
+                            (
+                                u.saturating_add(c.upload_speed),
+                                d.saturating_add(c.download_speed),
+                            )
                         });
-                    snap.connections = Arc::new(reconciled);
+                snap.connections = Arc::new(reconciled);
+                if woke_for_diag {
+                    snap.up_bps = up_bps;
+                    snap.down_bps = down_bps;
+                } else {
                     push_traffic_point_bounded(&mut snap, TrafficPoint { up_bps, down_bps });
                 }
-                if let Some((seq, entries)) = logs_opt {
-                    shared.using_buffered_logs.store(true, Ordering::Relaxed);
-                    let prev_seq = shared.last_buffered_log_seq.swap(seq, Ordering::Relaxed);
+            }
+            if let Some((seq, entries_opt)) = logs_opt {
+                shared.using_buffered_logs.store(true, Ordering::Relaxed);
+                let prev_seq = shared.last_buffered_log_seq.swap(seq, Ordering::Relaxed);
+                if let Some(entries) = entries_opt {
                     if seq != prev_seq || snap.logs.is_empty() {
                         snap.logs = Arc::new(entries.into_iter().collect());
                     }
                 }
-                drop(snap);
-                shared.notify_ui();
             }
+            drop(snap);
+            shared.notify_ui();
         }
     }
 }
@@ -984,7 +1227,7 @@ async fn run_command_loop(
                 controller_ops::spawn_group_delay_test(Arc::clone(&shared), group, &handle);
             }
             CoreCommand::TestNodeDelay { group, node } => {
-                controller_ops::handle_test_node_delay(&shared, &group, &node).await;
+                controller_ops::spawn_test_node_delay(Arc::clone(&shared), group, node, &handle);
             }
             CoreCommand::AutoSelectBest(group) => {
                 controller_ops::handle_auto_select_best(&shared, &group).await;
@@ -1882,6 +2125,341 @@ rules:
         ctrl.shutdown();
         server.abort();
         echo_task.abort();
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn cm_stats_skips_heavy_diagnostics_until_opened_and_clears_apps() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let conns_hits = Arc::new(AtomicUsize::new(0));
+        let ws_hits = Arc::new(AtomicUsize::new(0));
+        let return_active_conn = Arc::new(AtomicBool::new(true));
+
+        let conns_hits_srv = Arc::clone(&conns_hits);
+        let ws_hits_srv = Arc::clone(&ws_hits);
+        let active_flag_srv = Arc::clone(&return_active_conn);
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let conns_hits_c = Arc::clone(&conns_hits_srv);
+                let ws_hits_c = Arc::clone(&ws_hits_srv);
+                let active_c = Arc::clone(&active_flag_srv);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    if first_line.starts_with("GET /memory") || first_line.starts_with("GET /logs")
+                    {
+                        ws_hits_c.fetch_add(1, Ordering::SeqCst);
+                    }
+                    let body = if first_line.starts_with("GET /version ") {
+                        r#"{"version":"v1.19.35"}"#
+                    } else if first_line.starts_with("GET /configs ") {
+                        r#"{"mode":"rule"}"#
+                    } else if first_line.starts_with("GET /proxies ") {
+                        r#"{"proxies":{}}"#
+                    } else if first_line.starts_with("GET /rules ") {
+                        r#"{"rules":[]}"#
+                    } else if first_line.starts_with("GET /cm-stats ") {
+                        r#"{"up":2048,"down":4096,"conns":7,"inuse":16777216,"logSeq":3}"#
+                    } else if first_line.starts_with("GET /connections ") {
+                        conns_hits_c.fetch_add(1, Ordering::SeqCst);
+                        if active_c.load(Ordering::Acquire) {
+                            r#"{"connections":[{"id":"conn-1","metadata":{"host":"example.com","destinationPort":"443","network":"tcp","type":"TUN","process":"browser"},"rule":"Match","rulePayload":"","chains":["PROXY"],"upload":10,"download":20,"start":"2026-01-01T00:00:00Z"}]}"#
+                        } else {
+                            r#"{"connections":[]}"#
+                        }
+                    } else if first_line.starts_with("GET /cm-logs?since=3 ") {
+                        r#"{"seq":3,"unchanged":true}"#
+                    } else if first_line.starts_with("GET /cm-logs") {
+                        r#"{"seq":3,"unchanged":false,"logs":[{"time":"12:00:00","type":"info","payload":"core ok"}]}"#
+                    } else {
+                        "{}"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let data_dir = temp_data_dir("cm_stats_diag");
+        let notifies = Arc::new(AtomicUsize::new(0));
+        let notifies_cb = Arc::clone(&notifies);
+        let ctrl = CoreController::new_with_hooks(
+            data_dir.clone(),
+            tokio::runtime::Handle::current(),
+            None,
+            Some(Arc::new(move || {
+                notifies_cb.fetch_add(1, Ordering::SeqCst);
+            })),
+        );
+
+        // Installed apps set + clear releases Arc<Vec> and notifies UI
+        ctrl.set_installed_apps(vec![InstalledAppInfo::from_package_and_label(
+            "com.example.app",
+            "Example",
+            false,
+        )]);
+        assert_eq!(ctrl.snapshot_clone().installed_apps.len(), 1);
+        let before_clear = notifies.load(Ordering::SeqCst);
+        ctrl.clear_installed_apps();
+        assert!(ctrl.snapshot_clone().installed_apps.is_empty());
+        assert!(notifies.load(Ordering::SeqCst) > before_clear);
+
+        ctrl.attach_live_core(IpcEndpoint::Http(format!("http://{addr}")), None);
+        for _ in 0..60 {
+            let s = ctrl.snapshot_clone();
+            if s.core_version == "v1.19.35" && s.core_memory_bytes == 16_777_216 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        let home_snap = ctrl.snapshot_clone();
+        assert_eq!(home_snap.core_memory_bytes, 16_777_216);
+        assert_eq!(home_snap.up_bps, 2048);
+        assert_eq!(home_snap.down_bps, 4096);
+        assert_eq!(ctrl.active_connection_count(), 7);
+        assert_eq!(
+            conns_hits.load(Ordering::SeqCst),
+            0,
+            "/connections must not be polled when diagnostics_open is false and /cm-stats works"
+        );
+        assert_eq!(
+            ws_hits.load(Ordering::SeqCst),
+            0,
+            "legacy /memory and /logs WS must not be opened when /cm-stats succeeds"
+        );
+
+        // Opening diagnostics immediately wakes a refresh of /connections and /cm-logs
+        ctrl.set_diagnostics_open(true);
+        for _ in 0..60 {
+            let s = ctrl.snapshot_clone();
+            if s.connections.len() == 1 && s.logs.len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        let diag_snap = ctrl.snapshot_clone();
+        assert_eq!(diag_snap.connections.len(), 1);
+        assert_eq!(diag_snap.connections[0].host, "example.com");
+        assert_eq!(diag_snap.logs.len(), 1);
+        assert_eq!(diag_snap.logs[0].payload, "core ok");
+
+        // Move conn-1 to closed state, then close diagnostics -> closed entries cleared
+        return_active_conn.store(false, Ordering::Release);
+        ctrl.set_diagnostics_open(true); // wake immediate refresh
+        for _ in 0..60 {
+            let s = ctrl.snapshot_clone();
+            if s.connections.iter().any(|c| c.closed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert!(ctrl.snapshot_clone().connections.iter().any(|c| c.closed));
+
+        ctrl.set_diagnostics_open(false);
+        assert!(ctrl.snapshot_clone().connections.iter().all(|c| !c.closed));
+
+        ctrl.shutdown();
+        server.abort();
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn live_tcping_uses_proxy_addrs_and_preserves_cache_over_mihomo_history() {
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let echo_port = echo.local_addr().unwrap().port();
+        let echo_task = tokio::spawn(async move { while let Ok((_s, _)) = echo.accept().await {} });
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url_delay_hits = Arc::new(AtomicUsize::new(0));
+        let url_delay_hits_srv = Arc::clone(&url_delay_hits);
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                let hits = Arc::clone(&url_delay_hits_srv);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let body = if first_line.starts_with("GET /version ") {
+                        r#"{"version":"v1.19.35"}"#.to_string()
+                    } else if first_line.starts_with("GET /configs ") {
+                        r#"{"mode":"rule"}"#.to_string()
+                    } else if first_line.starts_with("GET /proxies ") {
+                        r#"{"proxies":{"PROXY":{"name":"PROXY","type":"Selector","now":"Provider-HK","all":["Provider-HK","Provider-HK"]},"Provider-HK":{"name":"Provider-HK","type":"Shadowsocks","alive":true,"udp":true,"history":[{"delay":999}]}}}"#.to_string()
+                    } else if first_line.starts_with("GET /cm-proxy-addrs ") {
+                        format!(r#"{{"Provider-HK":"127.0.0.1:{echo_port}"}}"#)
+                    } else if first_line.starts_with("GET /rules ") {
+                        r#"{"rules":[]}"#.to_string()
+                    } else if first_line.starts_with("GET /cm-stats ") {
+                        r#"{"up":0,"down":0,"conns":0,"inuse":1024,"logSeq":0}"#.to_string()
+                    } else if first_line.contains("/delay?") {
+                        hits.fetch_add(1, Ordering::SeqCst);
+                        r#"{"delay":999}"#.to_string()
+                    } else {
+                        "{}".to_string()
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let data_dir = temp_data_dir("live_tcping");
+        let ctrl = CoreController::new(data_dir.clone(), tokio::runtime::Handle::current());
+        let mut cfg = ctrl.snapshot_clone().app_config;
+        cfg.delay_test_method = DelayTestMethod::Tcping;
+        cfg.delay_test_concurrency = 4;
+        ctrl.dispatch(CoreCommand::UpdateAppConfig(cfg));
+        ctrl.attach_live_core(IpcEndpoint::Http(format!("http://{addr}")), None);
+
+        for _ in 0..60 {
+            let s = ctrl.snapshot_clone();
+            if s.app_config.delay_test_method == DelayTestMethod::Tcping && !s.groups.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+
+        let seq_before = ctrl.snapshot_clone().delay_update_seq;
+        ctrl.dispatch(CoreCommand::TestGroupDelay("PROXY".to_string()));
+        for _ in 0..80 {
+            let s = ctrl.snapshot_clone();
+            if s.delay_update_seq > seq_before && !s.groups[0].testing {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        let after_test = ctrl.snapshot_clone();
+        // Duplicate node names in group must be deduplicated cleanly
+        assert_eq!(after_test.groups[0].total_test_count, 1);
+        assert_eq!(after_test.groups[0].tested_count, 1);
+        let measured = after_test.groups[0].all[0]
+            .delay_ms
+            .expect("live TCPing measured via /cm-proxy-addrs");
+        assert!((1..500).contains(&measured), "measured={measured}");
+        assert_eq!(
+            url_delay_hits.load(Ordering::SeqCst),
+            0,
+            "Tcping mode must not invoke Mihomo /proxies/.../delay URL test"
+        );
+
+        // Subsequent live refresh must prefer fresh local TCPing cache over stale 999ms history
+        let seq_before_refresh = after_test.delay_update_seq;
+        ctrl.dispatch(CoreCommand::RefreshAll);
+        for _ in 0..60 {
+            if ctrl.snapshot_clone().delay_update_seq > seq_before_refresh {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert_eq!(
+            ctrl.snapshot_clone().groups[0].all[0].delay_ms,
+            Some(measured)
+        );
+
+        ctrl.shutdown();
+        server.abort();
+        echo_task.abort();
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn single_node_delay_test_does_not_block_command_loop() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    if first_line.contains("/delay?") {
+                        tokio::time::sleep(Duration::from_millis(350)).await;
+                    }
+                    let body = if first_line.starts_with("GET /version ") {
+                        r#"{"version":"v1.19.35"}"#
+                    } else if first_line.starts_with("GET /proxies ") {
+                        r#"{"proxies":{"PROXY":{"name":"PROXY","type":"Selector","now":"N1","all":["N1","N2"]},"N1":{"name":"N1","type":"Shadowsocks","alive":true,"udp":true,"history":[]},"N2":{"name":"N2","type":"Shadowsocks","alive":true,"udp":true,"history":[]}}}"#
+                    } else if first_line.starts_with("GET /rules ") {
+                        r#"{"rules":[]}"#
+                    } else if first_line.starts_with("GET /cm-stats ") {
+                        r#"{"up":0,"down":0,"conns":0,"inuse":1024,"logSeq":0}"#
+                    } else if first_line.contains("/delay?") {
+                        r#"{"delay":65}"#
+                    } else {
+                        "{}"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        let data_dir = temp_data_dir("non_blocking_probe");
+        let ctrl = CoreController::new(data_dir.clone(), tokio::runtime::Handle::current());
+        ctrl.attach_live_core(IpcEndpoint::Http(format!("http://{addr}")), None);
+        for _ in 0..60 {
+            if !ctrl.snapshot_clone().groups.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+
+        let started = Instant::now();
+        ctrl.dispatch(CoreCommand::TestNodeDelay {
+            group: "PROXY".to_string(),
+            node: "N1".to_string(),
+        });
+        ctrl.dispatch(CoreCommand::SelectProxy {
+            group: "PROXY".to_string(),
+            node: "N2".to_string(),
+        });
+
+        for _ in 0..40 {
+            if ctrl.snapshot_clone().groups[0].now == "N2" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(ctrl.snapshot_clone().groups[0].now, "N2");
+        assert!(
+            started.elapsed() < Duration::from_millis(250),
+            "SelectProxy was blocked behind slow TestNodeDelay ({:?})",
+            started.elapsed()
+        );
+
+        for _ in 0..60 {
+            if ctrl.snapshot_clone().groups[0].all[0].delay_ms == Some(65) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert_eq!(ctrl.snapshot_clone().groups[0].all[0].delay_ms, Some(65));
+
+        ctrl.shutdown();
+        server.abort();
         let _ = fs::remove_dir_all(&data_dir);
     }
 }

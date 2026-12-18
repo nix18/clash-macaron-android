@@ -15,6 +15,15 @@ const FALLBACK_DOH_NAMESERVERS: &[&str] = &[
     "https://dns.alidns.com/dns-query",
     "https://1.1.1.1/dns-query",
 ];
+const DEFAULT_FAKE_IP_FILTER: &[&str] = &[
+    "*.lan",
+    "*.local",
+    "time.*.com",
+    "ntp.*.com",
+    "stun.*.*",
+    "+.msftconnecttest.com",
+    "+.msftncsi.com",
+];
 
 fn ykey(s: &str) -> Value {
     Value::String(s.to_string())
@@ -193,6 +202,16 @@ fn enforce_android_safe_dns(root: &mut Mapping, ipv6: bool) {
     dns_map
         .entry(ykey("fake-ip-range"))
         .or_insert_with(|| ykey("198.18.0.1/16"));
+    let has_fake_ip_filter = matches!(
+        dns_map.get("fake-ip-filter"),
+        Some(Value::Sequence(seq)) if !seq.is_empty()
+    );
+    if !has_fake_ip_filter {
+        dns_map.insert(
+            ykey("fake-ip-filter"),
+            Value::Sequence(DEFAULT_FAKE_IP_FILTER.iter().map(|s| ykey(s)).collect()),
+        );
+    }
     dns_map.insert(ykey("ipv6"), Value::Bool(ipv6));
 }
 
@@ -249,7 +268,10 @@ fn synthesize_android_runtime_doc(
         );
         root.insert(ykey("ipv6"), Value::Bool(app_cfg.ipv6));
         root.insert(ykey("mode"), ykey(mihomo_cfg.mode.as_api_str()));
+        root.insert(ykey("geo-auto-update"), Value::Bool(false));
+        root.insert(ykey("geodata-mode"), Value::Bool(false));
         root.insert(ykey("geodata-loader"), ykey("memconservative"));
+        root.insert(ykey("find-process-mode"), ykey("strict"));
         // Default to China-reachable jsDelivr CDN mirrors when profile doesn't specify custom geox-url.
         if !root.contains_key("geox-url") {
             let mut geox = Mapping::new();
@@ -350,7 +372,10 @@ const TOLERANT_STRIPPED_TOP_KEYS: &[&str] = &[
     "mode",
     "log-level",
     "profile",
+    "geo-auto-update",
+    "geodata-mode",
     "geodata-loader",
+    "find-process-mode",
     "tun",
 ];
 
@@ -371,6 +396,17 @@ fn top_level_yaml_key(line: &str) -> Option<&str> {
     }
 }
 
+fn push_default_fake_ip_filter(out: &mut String, indent: &str) {
+    out.push_str(indent);
+    out.push_str("fake-ip-filter:\n");
+    for entry in DEFAULT_FAKE_IP_FILTER {
+        out.push_str(indent);
+        out.push_str("  - '");
+        out.push_str(entry);
+        out.push_str("'\n");
+    }
+}
+
 /// Tolerant fallback runtime synthesis for Clash/Mihomo YAMLs that Go `yaml.v3` accepts
 /// (e.g., duplicate keys or YAML 1.1 quirks) when strict `serde_yaml_ng` fails.
 fn synthesize_tolerant_android_runtime_yaml(
@@ -380,14 +416,23 @@ fn synthesize_tolerant_android_runtime_yaml(
     ipc_secret: Option<&str>,
 ) -> String {
     let clean = raw_yaml.strip_prefix('\u{feff}').unwrap_or(raw_yaml);
-    let mut kept = String::with_capacity(clean.len() + 512);
+    let mut kept = String::with_capacity(clean.len() + 768);
     let mut skipping_block = false;
     let mut has_dns_block = false;
+    let mut in_dns_block = false;
+    let mut has_fake_ip_filter_in_dns = false;
+    let mut dns_child_indent: Option<String> = None;
 
     for line in clean.lines() {
         if let Some(key) = top_level_yaml_key(line) {
-            if key == "dns" {
+            if in_dns_block && !has_fake_ip_filter_in_dns {
+                push_default_fake_ip_filter(&mut kept, dns_child_indent.as_deref().unwrap_or("  "));
+                has_fake_ip_filter_in_dns = true;
+            }
+            in_dns_block = key == "dns";
+            if in_dns_block {
                 has_dns_block = true;
+                dns_child_indent = None;
             }
             if TOLERANT_STRIPPED_TOP_KEYS.contains(&key) {
                 skipping_block = true;
@@ -399,9 +444,26 @@ fn synthesize_tolerant_android_runtime_yaml(
                 continue;
             }
             skipping_block = false;
+        } else if in_dns_block {
+            let trimmed = line.trim_start();
+            if !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('-') {
+                let indent_len = line.len() - trimmed.len();
+                if indent_len > 0 && dns_child_indent.is_none() {
+                    dns_child_indent = Some(line[..indent_len].to_string());
+                }
+                if let Some((sub_key, _)) = trimmed.split_once(':') {
+                    let clean_sub = sub_key.trim().trim_matches('"').trim_matches('\'');
+                    if clean_sub == "fake-ip-filter" {
+                        has_fake_ip_filter_in_dns = true;
+                    }
+                }
+            }
         }
         kept.push_str(line);
         kept.push('\n');
+    }
+    if in_dns_block && !has_fake_ip_filter_in_dns {
+        push_default_fake_ip_filter(&mut kept, dns_child_indent.as_deref().unwrap_or("  "));
     }
 
     let bind_addr = if app_cfg.allow_lan { "*" } else { "127.0.0.1" };
@@ -424,7 +486,10 @@ fn synthesize_tolerant_android_runtime_yaml(
     };
     kept.push_str(&format!("log-level: {tolerant_level}\n"));
     kept.push_str("profile:\n  store-selected: true\n  store-fake-ip: true\n");
+    kept.push_str("geo-auto-update: false\n");
+    kept.push_str("geodata-mode: false\n");
     kept.push_str("geodata-loader: memconservative\n");
+    kept.push_str("find-process-mode: strict\n");
     if !kept
         .lines()
         .any(|l| top_level_yaml_key(l) == Some("geox-url"))
@@ -438,9 +503,13 @@ fn synthesize_tolerant_android_runtime_yaml(
     );
     if !has_dns_block {
         kept.push_str(&format!(
-            "dns:\n  enable: true\n  ipv6: {}\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  default-nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - 1.1.1.1\n  nameserver:\n    - https://doh.pub/dns-query\n    - https://dns.alidns.com/dns-query\n    - https://1.1.1.1/dns-query\n",
+            "dns:\n  enable: true\n  ipv6: {}\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n",
             app_cfg.ipv6
         ));
+        push_default_fake_ip_filter(&mut kept, "  ");
+        kept.push_str(
+            "  default-nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - 1.1.1.1\n  nameserver:\n    - https://doh.pub/dns-query\n    - https://dns.alidns.com/dns-query\n    - https://1.1.1.1/dns-query\n",
+        );
     }
     kept
 }
@@ -939,13 +1008,28 @@ rules:
         assert_eq!(doc["mixed-port"], Value::Number(7895.into()));
         assert_eq!(doc["bind-address"], Value::String("127.0.0.1".to_string()));
         assert_eq!(doc["ipv6"], Value::Bool(true));
+        assert_eq!(doc["geo-auto-update"], Value::Bool(false));
+        assert_eq!(doc["geodata-mode"], Value::Bool(false));
         assert_eq!(
             doc["geodata-loader"],
             Value::String("memconservative".to_string())
         );
+        assert_eq!(
+            doc["find-process-mode"],
+            Value::String("strict".to_string())
+        );
         assert_eq!(doc["tun"]["enable"], Value::Bool(false));
         assert_eq!(doc["tun"]["auto-route"], Value::Bool(false));
         assert_eq!(doc["tun"]["auto-detect-interface"], Value::Bool(false));
+
+        let fake_ip_filter = doc["dns"]["fake-ip-filter"].as_sequence().unwrap();
+        assert!(fake_ip_filter.iter().any(|v| v.as_str() == Some("*.lan")));
+        assert!(fake_ip_filter
+            .iter()
+            .any(|v| v.as_str() == Some("+.msftconnecttest.com")));
+        assert!(fake_ip_filter
+            .iter()
+            .any(|v| v.as_str() == Some("+.msftncsi.com")));
 
         let ns = doc["dns"]["nameserver"].as_sequence().unwrap();
         assert!(!ns.is_empty());
@@ -1024,6 +1108,13 @@ rules:
         assert!(out.contains("https://doh.pub/dns-query"));
         assert!(out.contains("HK 01"));
         assert!(out.contains("cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb"));
+        assert!(out.contains("geo-auto-update: false"));
+        assert!(out.contains("geodata-mode: false"));
+        assert!(out.contains("geodata-loader: memconservative"));
+        assert!(out.contains("find-process-mode: strict"));
+        assert!(out.contains("fake-ip-filter:"));
+        assert!(out.contains("'*.lan'"));
+        assert!(out.contains("'+.msftncsi.com'"));
         assert!(!out.contains("redir-port:"));
         assert!(!out.contains("tproxy-port:"));
 

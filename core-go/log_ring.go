@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -17,14 +18,17 @@ type bufferedLogEntry struct {
 }
 
 type bufferedLogsSnapshot struct {
-	Seq  uint64             `json:"seq"`
-	Logs []bufferedLogEntry `json:"logs"`
+	Seq       uint64             `json:"seq"`
+	Unchanged bool               `json:"unchanged"`
+	Logs      []bufferedLogEntry `json:"logs"`
 }
 
 type logRingBuffer struct {
 	mu      sync.Mutex
 	seq     uint64
-	entries []bufferedLogEntry
+	head    int
+	count   int
+	entries [maxBufferedKernelLogs]bufferedLogEntry
 }
 
 var globalLogRing = &logRingBuffer{}
@@ -46,11 +50,13 @@ func (r *logRingBuffer) Push(levelType, payload string) {
 
 	r.mu.Lock()
 	r.seq++
-	if len(r.entries) >= maxBufferedKernelLogs {
-		copy(r.entries, r.entries[1:])
-		r.entries[len(r.entries)-1] = entry
+	if r.count < maxBufferedKernelLogs {
+		idx := (r.head + r.count) % maxBufferedKernelLogs
+		r.entries[idx] = entry
+		r.count++
 	} else {
-		r.entries = append(r.entries, entry)
+		r.entries[r.head] = entry
+		r.head = (r.head + 1) % maxBufferedKernelLogs
 	}
 	r.mu.Unlock()
 }
@@ -58,24 +64,58 @@ func (r *logRingBuffer) Push(levelType, payload string) {
 func (r *logRingBuffer) Reset() {
 	r.mu.Lock()
 	r.seq++
-	r.entries = r.entries[:0]
+	clear(r.entries[:])
+	r.head = 0
+	r.count = 0
 	r.mu.Unlock()
 }
 
-func (r *logRingBuffer) MarshalSnapshotJSON() []byte {
+func (r *logRingBuffer) Seq() uint64 {
 	r.mu.Lock()
-	snap := bufferedLogsSnapshot{
-		Seq:  r.seq,
-		Logs: make([]bufferedLogEntry, len(r.entries)),
-	}
-	copy(snap.Logs, r.entries)
+	seq := r.seq
 	r.mu.Unlock()
+	return seq
+}
+
+func (r *logRingBuffer) MarshalSnapshotJSON() []byte {
+	return r.MarshalSnapshotSinceJSON(0)
+}
+
+func (r *logRingBuffer) MarshalSnapshotSinceJSON(since uint64) []byte {
+	r.mu.Lock()
+	seq := r.seq
+	if since > 0 && since == seq {
+		r.mu.Unlock()
+		b := make([]byte, 0, 48)
+		b = append(b, `{"seq":`...)
+		b = strconv.AppendUint(b, seq, 10)
+		b = append(b, `,"unchanged":true,"logs":[]}`...)
+		return b
+	}
+
+	logs := make([]bufferedLogEntry, r.count)
+	if r.count > 0 {
+		first := maxBufferedKernelLogs - r.head
+		if first >= r.count {
+			copy(logs, r.entries[r.head:r.head+r.count])
+		} else {
+			copy(logs, r.entries[r.head:])
+			copy(logs[first:], r.entries[:r.count-first])
+		}
+	}
+	r.mu.Unlock()
+
+	snap := bufferedLogsSnapshot{
+		Seq:       seq,
+		Unchanged: false,
+		Logs:      logs,
+	}
 
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	if err := enc.Encode(snap); err != nil {
-		return []byte(`{"seq":0,"logs":[]}`)
+		return []byte(`{"seq":0,"unchanged":false,"logs":[]}`)
 	}
 	return bytes.TrimSpace(buf.Bytes())
 }

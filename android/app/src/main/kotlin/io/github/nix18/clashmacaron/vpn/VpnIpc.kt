@@ -184,7 +184,7 @@ internal object VpnIpc {
             val procs = am?.runningAppProcesses
             if (procs != null) {
                 val matched = procs.any { proc ->
-                    proc.processName == expectedProcess && (pid <= 0 || proc.pid == pid)
+                    proc.processName == expectedProcess && (pid > 0 && proc.pid == pid)
                 }
                 if (matched) return true
             }

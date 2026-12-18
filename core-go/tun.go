@@ -85,7 +85,7 @@ func buildTunOptions(stack, gateway, dns string) (LC.Tun, error) {
 		AutoDetectInterface: false,
 		Inet4Address:        prefix4,
 		Inet6Address:        prefix6,
-		MTU:                 9000,
+		MTU:                 1500,
 	}, nil
 }
 

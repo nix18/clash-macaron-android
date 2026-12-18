@@ -29,5 +29,6 @@ tracing-subscriber = { workspace = true }
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger = "0.14"
 jni = { workspace = true }
+libc = "0.2"
 slint = { workspace = true, features = ["compat-1-2", "std", "backend-android-activity-06", "accessibility"] }
 tracing = { workspace = true, features = ["log"] }

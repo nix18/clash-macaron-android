@@ -3,8 +3,8 @@ pub mod palette;
 pub mod snapshot;
 
 pub use config::{
-    AppConfig, AppLanguage, AppTheme, ControledMihomoConfig, OutboundMode, PerAppProxyMode,
-    ProfileConfig, ProfileItem, SubscriptionUserInfo,
+    AppConfig, AppLanguage, AppTheme, ControledMihomoConfig, DelayTestMethod, OutboundMode,
+    PerAppProxyMode, ProfileConfig, ProfileItem, SubscriptionUserInfo,
 };
 pub use palette::{wcag_contrast_ratio, MacaronAccent, MacaronColor, MacaronPalette};
 pub use snapshot::{
@@ -326,5 +326,58 @@ siderWidth: 240
         assert_eq!(classify_delay(Some(150)), DelayTier::Fast);
         assert_eq!(classify_delay(Some(240)), DelayTier::Medium);
         assert_eq!(classify_delay(Some(600)), DelayTier::Slow);
+    }
+
+    #[test]
+    fn delay_test_method_and_concurrency_parse_tolerantly() {
+        assert_eq!(DelayTestMethod::default(), DelayTestMethod::UrlTest);
+        assert_eq!(DelayTestMethod::UrlTest.as_str(), "url-test");
+        assert_eq!(DelayTestMethod::Tcping.as_str(), "tcping");
+        assert_eq!(DelayTestMethod::Ping.as_str(), "ping");
+
+        for (raw, expected) in [
+            ("url-test", DelayTestMethod::UrlTest),
+            ("urltest", DelayTestMethod::UrlTest),
+            ("url", DelayTestMethod::UrlTest),
+            ("http", DelayTestMethod::UrlTest),
+            ("tcping", DelayTestMethod::Tcping),
+            ("TCP", DelayTestMethod::Tcping),
+            ("ping", DelayTestMethod::Ping),
+            ("ICMP", DelayTestMethod::Ping),
+            ("unknown-mode", DelayTestMethod::UrlTest),
+        ] {
+            let parsed: DelayTestMethod = serde_yaml_ng::from_str(raw).unwrap();
+            assert_eq!(parsed, expected, "raw={raw}");
+        }
+        let from_null: DelayTestMethod = serde_yaml_ng::from_str("null").unwrap();
+        assert_eq!(from_null, DelayTestMethod::UrlTest);
+
+        let default_cfg = AppConfig::default();
+        assert_eq!(default_cfg.delay_test_method, DelayTestMethod::UrlTest);
+        assert_eq!(default_cfg.delay_test_concurrency, 8);
+        assert!(!ControledMihomoConfig::default().tcp_concurrent);
+
+        let yaml_high = "delayTestMethod: tcping\ndelayConcurrency: 99\nkeepExtra: ok\n";
+        let cfg_high: AppConfig = serde_yaml_ng::from_str(yaml_high).unwrap();
+        assert_eq!(cfg_high.delay_test_method, DelayTestMethod::Tcping);
+        assert_eq!(cfg_high.delay_test_concurrency, 32);
+        assert_eq!(
+            cfg_high.extra.get("keepExtra"),
+            Some(&serde_yaml_ng::Value::String("ok".to_string()))
+        );
+
+        let yaml_low = "delayTestMethod: icmp\ndelayTestConcurrency: 0\n";
+        let cfg_low: AppConfig = serde_yaml_ng::from_str(yaml_low).unwrap();
+        assert_eq!(cfg_low.delay_test_method, DelayTestMethod::Ping);
+        assert_eq!(cfg_low.delay_test_concurrency, 1);
+
+        let yaml_null = "delayTestMethod: null\ndelayTestConcurrency: null\n";
+        let cfg_null: AppConfig = serde_yaml_ng::from_str(yaml_null).unwrap();
+        assert_eq!(cfg_null.delay_test_method, DelayTestMethod::UrlTest);
+        assert_eq!(cfg_null.delay_test_concurrency, 8);
+
+        let dumped = serde_yaml_ng::to_string(&cfg_high).unwrap();
+        let reparsed: AppConfig = serde_yaml_ng::from_str(&dumped).unwrap();
+        assert_eq!(cfg_high, reparsed);
     }
 }

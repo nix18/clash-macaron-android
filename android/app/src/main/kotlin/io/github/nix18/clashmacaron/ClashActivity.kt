@@ -6,6 +6,7 @@ import android.app.NativeActivity
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -37,8 +38,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import org.json.JSONArray
-import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.Locale
@@ -58,6 +57,7 @@ class ClashActivity : NativeActivity() {
         private const val CLIPBOARD_TIMEOUT_MS = 1500L
         private const val COLOR_SYSTEM_BAR_LIGHT = 0xFFF7F3EC.toInt()
         private const val COLOR_SYSTEM_BAR_DARK = 0xFF1F1C22.toInt()
+        private const val HEX_DIGITS = "0123456789abcdef"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -179,6 +179,30 @@ class ClashActivity : NativeActivity() {
         applyExcludeFromRecents()
         safeNativeCall { NativeBridge.nativeOnLifecyclePause(true) }
         super.onPause()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) {
+            safeNativeCall {
+                NativeBridge.nativeOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
+            }
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            safeNativeCall { NativeBridge.nativeOnTrimMemory(level) }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        safeNativeCall {
+            NativeBridge.nativeOnTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -476,7 +500,8 @@ class ClashActivity : NativeActivity() {
         }
     }
 
-    fun loadInstalledAppsAsync() {
+    @JvmOverloads
+    fun loadInstalledAppsAsync(includeSystem: Boolean = false) {
         ioScope.launch {
             try {
                 val pm = packageManager
@@ -487,40 +512,91 @@ class ClashActivity : NativeActivity() {
                     pm.getInstalledApplications(0)
                 }
 
+                val selectedPackages = if (!includeSystem) {
+                    VpnIpc.readState(this@ClashActivity)
+                        .perAppPackagesCsv
+                        .split(",")
+                        .asSequence()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .toHashSet()
+                } else {
+                    emptySet()
+                }
+
                 data class AppEntry(val packageName: String, val label: String, val isSystem: Boolean)
 
-                val entries = apps
-                    .map { info ->
-                        val pkg = info.packageName
-                        val label = try {
+                val entries = ArrayList<AppEntry>(apps.size)
+                for (info in apps) {
+                    val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                    val isUpdatedSystem = (info.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                    val pkg = info.packageName
+                    // Avoid calling pm.getApplicationLabel() on ~250+ untouched system APKs when
+                    // Show System is off (each call permanently caches that APK's ApkAssets/StringPool
+                    // in ART). Still emit the package name so one-tap Smart Presets (GMS/Play/OEM)
+                    // match 100% accurately without opening system APK assets.
+                    val loadHumanLabel = includeSystem || !isSystem || isUpdatedSystem || pkg in selectedPackages
+                    val label = if (loadHumanLabel) {
+                        try {
                             pm.getApplicationLabel(info)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
                         } catch (_: Throwable) {
                             pkg
                         }
-                        val isSystem = (info.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                        AppEntry(pkg, label, isSystem)
+                    } else {
+                        pkg
                     }
-                    .sortedWith(compareBy<AppEntry> { it.isSystem }.thenBy { it.label.lowercase(Locale.ROOT) })
-
-                val jsonArray = JSONArray()
-                for (entry in entries) {
-                    jsonArray.put(
-                        JSONObject().apply {
-                            put("packageName", entry.packageName)
-                            put("label", entry.label)
-                            put("isSystem", entry.isSystem)
-                        }
-                    )
+                    entries.add(AppEntry(pkg, label, isSystem))
                 }
+                entries.sortWith(compareBy<AppEntry> { it.isSystem }.thenBy { it.label.lowercase(Locale.ROOT) })
+
+                val sb = StringBuilder(entries.size * 72 + 2)
+                sb.append('[')
+                for (idx in entries.indices) {
+                    if (idx > 0) sb.append(',')
+                    val entry = entries[idx]
+                    sb.append("{\"packageName\":")
+                    appendJsonEscaped(sb, entry.packageName)
+                    sb.append(",\"label\":")
+                    appendJsonEscaped(sb, entry.label)
+                    sb.append(",\"isSystem\":")
+                    sb.append(entry.isSystem)
+                    sb.append('}')
+                }
+                sb.append(']')
 
                 safeNativeCall {
-                    NativeBridge.nativeOnInstalledAppsLoaded(jsonArray.toString())
+                    NativeBridge.nativeOnInstalledAppsLoaded(sb.toString())
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "loadInstalledAppsAsync failed", t)
                 safeNativeCall { NativeBridge.nativeOnInstalledAppsLoaded("[]") }
             }
         }
+    }
+
+    private fun appendJsonEscaped(sb: StringBuilder, value: String) {
+        sb.append('"')
+        for (i in 0 until value.length) {
+            when (val ch = value[i]) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '\u000C' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    if (ch.code < 0x20) {
+                        sb.append("\\u00")
+                        sb.append(HEX_DIGITS[(ch.code ushr 4) and 0xF])
+                        sb.append(HEX_DIGITS[ch.code and 0xF])
+                    } else {
+                        sb.append(ch)
+                    }
+                }
+            }
+        }
+        sb.append('"')
     }
 
     fun setBootAutoStartEnabled(enabled: Boolean) {

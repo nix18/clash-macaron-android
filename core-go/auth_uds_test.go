@@ -3,6 +3,8 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -539,5 +541,230 @@ func TestAuthUdsGateway(t *testing.T) {
 		if !strings.Contains(text, "Mihomo core booted") || !strings.Contains(text, "example.com -> Proxy") {
 			t.Fatalf("unexpected /cm-logs payload: %s", text)
 		}
+
+		var snap struct {
+			Seq       uint64             `json:"seq"`
+			Unchanged bool               `json:"unchanged"`
+			Logs      []bufferedLogEntry `json:"logs"`
+		}
+		if err := json.Unmarshal(body, &snap); err != nil {
+			t.Fatalf("unmarshal /cm-logs failed: %v (body=%q)", err, text)
+		}
+		if snap.Seq == 0 || snap.Unchanged || len(snap.Logs) != 2 {
+			t.Fatalf("unexpected initial /cm-logs snapshot: %+v", snap)
+		}
+
+		// 13b. /cm-logs?since=<seq> takes unchanged fast path with empty logs.
+		sinceReq, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://localhost/cm-logs?since=%d", snap.Seq), nil)
+		if err != nil {
+			t.Fatalf("NewRequest failed: %v", err)
+		}
+		sinceReq.Header.Set("Authorization", "Bearer "+testSecret)
+		sinceResp, err := newClient().Do(sinceReq)
+		if err != nil {
+			t.Fatalf("auth /cm-logs?since request failed: %v", err)
+		}
+		defer sinceResp.Body.Close()
+		sinceBody, _ := io.ReadAll(sinceResp.Body)
+		if sinceResp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 for /cm-logs?since, got %d (body=%q)", sinceResp.StatusCode, string(sinceBody))
+		}
+		var unchangedSnap struct {
+			Seq       uint64             `json:"seq"`
+			Unchanged bool               `json:"unchanged"`
+			Logs      []bufferedLogEntry `json:"logs"`
+		}
+		if err := json.Unmarshal(sinceBody, &unchangedSnap); err != nil {
+			t.Fatalf("unmarshal /cm-logs?since failed: %v (body=%q)", err, string(sinceBody))
+		}
+		if unchangedSnap.Seq != snap.Seq || !unchangedSnap.Unchanged || len(unchangedSnap.Logs) != 0 {
+			t.Fatalf("expected unchanged fast path for seq=%d, got %+v", snap.Seq, unchangedSnap)
+		}
+
+		// 13c. Pushing a new entry invalidates since=<oldSeq> and returns full logs with unchanged=false.
+		globalLogRing.Push("error", "dial timeout")
+		staleReq, err := http.NewRequest(http.MethodGet, fmt.Sprintf("http://localhost/cm-logs?since=%d", snap.Seq), nil)
+		if err != nil {
+			t.Fatalf("NewRequest failed: %v", err)
+		}
+		staleReq.Header.Set("Authorization", "Bearer "+testSecret)
+		staleResp, err := newClient().Do(staleReq)
+		if err != nil {
+			t.Fatalf("auth stale /cm-logs?since request failed: %v", err)
+		}
+		defer staleResp.Body.Close()
+		staleBody, _ := io.ReadAll(staleResp.Body)
+		var updatedSnap struct {
+			Seq       uint64             `json:"seq"`
+			Unchanged bool               `json:"unchanged"`
+			Logs      []bufferedLogEntry `json:"logs"`
+		}
+		if err := json.Unmarshal(staleBody, &updatedSnap); err != nil {
+			t.Fatalf("unmarshal updated /cm-logs failed: %v", err)
+		}
+		if updatedSnap.Seq != snap.Seq+1 || updatedSnap.Unchanged || len(updatedSnap.Logs) != 3 {
+			t.Fatalf("expected updated /cm-logs snapshot, got %+v", updatedSnap)
+		}
+		if updatedSnap.Logs[2].Payload != "dial timeout" {
+			t.Fatalf("unexpected newest log entry: %+v", updatedSnap.Logs[2])
+		}
 	})
+
+	// 14. /cm-stats requires Bearer auth and returns traffic/conns/memory/logSeq snapshot.
+	t.Run("cm_stats_requires_auth_and_returns_snapshot", func(t *testing.T) {
+		prevProvider := coreStatsProvider
+		t.Cleanup(func() { coreStatsProvider = prevProvider })
+
+		globalLogRing.Reset()
+		globalLogRing.Push("info", "stats probe")
+		wantSeq := globalLogRing.Seq()
+		coreStatsProvider = func() coreStatsSnapshot {
+			return coreStatsSnapshot{
+				Up:     12345,
+				Down:   67890,
+				Conns:  7,
+				Inuse:  16 << 20,
+				LogSeq: globalLogRing.Seq(),
+			}
+		}
+
+		unauthResp, err := newClient().Get("http://localhost/cm-stats")
+		if err != nil {
+			t.Fatalf("unauth /cm-stats failed: %v", err)
+		}
+		_ = unauthResp.Body.Close()
+		if unauthResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauth /cm-stats, got %d", unauthResp.StatusCode)
+		}
+
+		badReq, _ := http.NewRequest(http.MethodGet, "http://localhost/cm-stats", nil)
+		badReq.Header.Set("Authorization", "Bearer wrong-secret")
+		badResp, err := newClient().Do(badReq)
+		if err != nil {
+			t.Fatalf("wrong bearer /cm-stats failed: %v", err)
+		}
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for wrong bearer /cm-stats, got %d", badResp.StatusCode)
+		}
+
+		req, _ := http.NewRequest(http.MethodGet, "http://localhost/cm-stats", nil)
+		req.Header.Set("Authorization", "Bearer "+testSecret)
+		resp, err := newClient().Do(req)
+		if err != nil {
+			t.Fatalf("auth /cm-stats failed: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 for /cm-stats, got %d (body=%q)", resp.StatusCode, string(body))
+		}
+		var stats struct {
+			Up     int64  `json:"up"`
+			Down   int64  `json:"down"`
+			Conns  int    `json:"conns"`
+			Inuse  uint64 `json:"inuse"`
+			LogSeq uint64 `json:"logSeq"`
+		}
+		if err := json.Unmarshal(body, &stats); err != nil {
+			t.Fatalf("unmarshal /cm-stats failed: %v (body=%q)", err, string(body))
+		}
+		if stats.Up != 12345 || stats.Down != 67890 || stats.Conns != 7 || stats.Inuse != 16<<20 || stats.LogSeq != wantSeq {
+			t.Fatalf("unexpected /cm-stats payload: %+v (want logSeq=%d)", stats, wantSeq)
+		}
+	})
+
+	// 15. /cm-proxy-addrs requires Bearer auth and returns proxy name -> address map.
+	t.Run("cm_proxy_addrs_requires_auth_and_returns_map", func(t *testing.T) {
+		prevProvider := proxyAddrsProvider
+		t.Cleanup(func() { proxyAddrsProvider = prevProvider })
+
+		proxyAddrsProvider = func() map[string]string {
+			return map[string]string{
+				"🇭🇰 HK-01":    "hk1.example.com:443",
+				"Provider-JP": "203.0.113.10:8443",
+			}
+		}
+
+		unauthResp, err := newClient().Get("http://localhost/cm-proxy-addrs")
+		if err != nil {
+			t.Fatalf("unauth /cm-proxy-addrs failed: %v", err)
+		}
+		_ = unauthResp.Body.Close()
+		if unauthResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauth /cm-proxy-addrs, got %d", unauthResp.StatusCode)
+		}
+
+		badReq, _ := http.NewRequest(http.MethodGet, "http://localhost/cm-proxy-addrs", nil)
+		badReq.Header.Set("Authorization", "Bearer wrong-secret")
+		badResp, err := newClient().Do(badReq)
+		if err != nil {
+			t.Fatalf("wrong bearer /cm-proxy-addrs failed: %v", err)
+		}
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for wrong bearer /cm-proxy-addrs, got %d", badResp.StatusCode)
+		}
+
+		req, _ := http.NewRequest(http.MethodGet, "http://localhost/cm-proxy-addrs", nil)
+		req.Header.Set("Authorization", "Bearer "+testSecret)
+		resp, err := newClient().Do(req)
+		if err != nil {
+			t.Fatalf("auth /cm-proxy-addrs failed: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 for /cm-proxy-addrs, got %d (body=%q)", resp.StatusCode, string(body))
+		}
+		var addrs map[string]string
+		if err := json.Unmarshal(body, &addrs); err != nil {
+			t.Fatalf("unmarshal /cm-proxy-addrs failed: %v (body=%q)", err, string(body))
+		}
+		if len(addrs) != 2 || addrs["🇭🇰 HK-01"] != "hk1.example.com:443" || addrs["Provider-JP"] != "203.0.113.10:8443" {
+			t.Fatalf("unexpected /cm-proxy-addrs payload: %+v", addrs)
+		}
+	})
+}
+
+func TestLogRingBufferCircularWraparound(t *testing.T) {
+	var ring logRingBuffer
+	total := maxBufferedKernelLogs + 35
+	for i := 0; i < total; i++ {
+		ring.Push("info", fmt.Sprintf("entry-%03d", i))
+	}
+	if got := ring.Seq(); got != uint64(total) {
+		t.Fatalf("expected seq=%d, got %d", total, got)
+	}
+
+	raw := ring.MarshalSnapshotSinceJSON(0)
+	var snap struct {
+		Seq       uint64             `json:"seq"`
+		Unchanged bool               `json:"unchanged"`
+		Logs      []bufferedLogEntry `json:"logs"`
+	}
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if snap.Unchanged || len(snap.Logs) != maxBufferedKernelLogs {
+		t.Fatalf("expected %d entries with unchanged=false, got len=%d unchanged=%v", maxBufferedKernelLogs, len(snap.Logs), snap.Unchanged)
+	}
+	firstWant := fmt.Sprintf("entry-%03d", total-maxBufferedKernelLogs)
+	lastWant := fmt.Sprintf("entry-%03d", total-1)
+	if snap.Logs[0].Payload != firstWant || snap.Logs[len(snap.Logs)-1].Payload != lastWant {
+		t.Fatalf("circular order mismatch: first=%q (want %q), last=%q (want %q)", snap.Logs[0].Payload, firstWant, snap.Logs[len(snap.Logs)-1].Payload, lastWant)
+	}
+
+	unchangedRaw := ring.MarshalSnapshotSinceJSON(snap.Seq)
+	var unchanged struct {
+		Seq       uint64             `json:"seq"`
+		Unchanged bool               `json:"unchanged"`
+		Logs      []bufferedLogEntry `json:"logs"`
+	}
+	if err := json.Unmarshal(unchangedRaw, &unchanged); err != nil {
+		t.Fatalf("unmarshal unchanged failed: %v", err)
+	}
+	if !unchanged.Unchanged || unchanged.Seq != snap.Seq || len(unchanged.Logs) != 0 {
+		t.Fatalf("unexpected unchanged response: %+v", unchanged)
+	}
 }

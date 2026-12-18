@@ -164,6 +164,45 @@ impl<'de> Deserialize<'de> for PerAppProxyMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DelayTestMethod {
+    #[default]
+    UrlTest,
+    Tcping,
+    Ping,
+}
+
+impl DelayTestMethod {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::UrlTest => "url-test",
+            Self::Tcping => "tcping",
+            Self::Ping => "ping",
+        }
+    }
+}
+
+impl Serialize for DelayTestMethod {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for DelayTestMethod {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let opt = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+        let Some(serde_yaml_ng::Value::String(raw)) = opt else {
+            return Ok(Self::default());
+        };
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "tcping" | "tcp" => Ok(Self::Tcping),
+            "ping" | "icmp" => Ok(Self::Ping),
+            "url-test" | "urltest" | "url" | "http" => Ok(Self::UrlTest),
+            _ => Ok(Self::UrlTest),
+        }
+    }
+}
+
 fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -269,6 +308,10 @@ const fn default_delay_timeout_ms() -> u32 {
     5000
 }
 
+const fn default_delay_test_concurrency() -> u16 {
+    8
+}
+
 fn default_log_level() -> String {
     "info".to_string()
 }
@@ -307,6 +350,17 @@ fn deserialize_delay_timeout_ms<'de, D: serde::Deserializer<'de>>(
         .filter(|&v| v > 0)
         .map(|v| v.min(u32::MAX as u64) as u32)
         .unwrap_or_else(default_delay_timeout_ms))
+}
+
+fn deserialize_delay_test_concurrency<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u16, D::Error> {
+    let val = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+    Ok(val
+        .as_ref()
+        .and_then(value_to_u64_lossy)
+        .map(|v| v.clamp(1, 32) as u16)
+        .unwrap_or_else(default_delay_test_concurrency))
 }
 
 fn deserialize_log_level<'de, D: serde::Deserializer<'de>>(
@@ -371,6 +425,14 @@ pub struct AppConfig {
         deserialize_with = "deserialize_delay_timeout_ms"
     )]
     pub delay_timeout_ms: u32,
+    #[serde(default)]
+    pub delay_test_method: DelayTestMethod,
+    #[serde(
+        default = "default_delay_test_concurrency",
+        alias = "delayConcurrency",
+        deserialize_with = "deserialize_delay_test_concurrency"
+    )]
+    pub delay_test_concurrency: u16,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_yaml_ng::Value>,
 }
@@ -392,6 +454,8 @@ impl Default for AppConfig {
             allow_lan: false,
             delay_test_url: default_delay_test_url(),
             delay_timeout_ms: default_delay_timeout_ms(),
+            delay_test_method: DelayTestMethod::UrlTest,
+            delay_test_concurrency: default_delay_test_concurrency(),
             extra: BTreeMap::new(),
         }
     }
@@ -419,7 +483,7 @@ pub struct ControledMihomoConfig {
     pub log_level: String,
     #[serde(default = "default_true", deserialize_with = "deserialize_null_true")]
     pub unified_delay: bool,
-    #[serde(default = "default_true", deserialize_with = "deserialize_null_true")]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub tcp_concurrent: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_controller: Option<String>,
@@ -438,7 +502,7 @@ impl Default for ControledMihomoConfig {
             mode: OutboundMode::Rule,
             log_level: default_log_level(),
             unified_delay: true,
-            tcp_concurrent: true,
+            tcp_concurrent: false,
             external_controller: None,
             secret: None,
             extra: BTreeMap::new(),

@@ -43,9 +43,10 @@ import (
 )
 
 const (
-	goMemLimitBytes       = 48 << 20
-	goGCPercent           = 25
+	goMemLimitBytes       = 36 << 20
+	goGCPercent           = 20
 	maxCallbackConcurrent = 4
+	postStartGcDelay      = 1200 * time.Millisecond
 )
 
 var (
@@ -59,7 +60,96 @@ var (
 	udsMu               sync.Mutex
 	activeUdsGateway    *authUdsGateway
 	activeInnerSockPath string
+
+	postStartGcMu    sync.Mutex
+	postStartGcTimer *time.Timer
 )
+
+func init() {
+	coreStatsProvider = collectMihomoCoreStats
+	proxyAddrsProvider = collectMihomoProxyAddrs
+}
+
+func collectMihomoCoreStats() coreStatsSnapshot {
+	up, down := statistic.DefaultManager.Now()
+	conns := 0
+	statistic.DefaultManager.Range(func(_ statistic.Tracker) bool {
+		conns++
+		return true
+	})
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	return coreStatsSnapshot{
+		Up:     up,
+		Down:   down,
+		Conns:  conns,
+		Inuse:  ms.HeapInuse + ms.StackInuse,
+		LogSeq: globalLogRing.Seq(),
+	}
+}
+
+func collectMihomoProxyAddrs() map[string]string {
+	proxies := tunnel.Proxies()
+	providers := tunnel.Providers()
+	addrs := make(map[string]string, len(proxies))
+	for name, proxy := range proxies {
+		if proxy == nil {
+			continue
+		}
+		if addr := strings.TrimSpace(proxy.Addr()); addr != "" {
+			addrs[name] = addr
+		}
+	}
+	for _, pd := range providers {
+		if pd == nil {
+			continue
+		}
+		for _, proxy := range pd.Proxies() {
+			if proxy == nil {
+				continue
+			}
+			name := proxy.Name()
+			if name == "" {
+				continue
+			}
+			if _, exists := addrs[name]; exists {
+				continue
+			}
+			if addr := strings.TrimSpace(proxy.Addr()); addr != "" {
+				addrs[name] = addr
+			}
+		}
+	}
+	return addrs
+}
+
+func schedulePostStartGc() {
+	postStartGcMu.Lock()
+	if postStartGcTimer != nil {
+		postStartGcTimer.Stop()
+	}
+	var timer *time.Timer
+	timer = time.AfterFunc(postStartGcDelay, func() {
+		postStartGcMu.Lock()
+		if postStartGcTimer == timer {
+			postStartGcTimer = nil
+		}
+		postStartGcMu.Unlock()
+		runtime.GC()
+		debug.FreeOSMemory()
+	})
+	postStartGcTimer = timer
+	postStartGcMu.Unlock()
+}
+
+func cancelPostStartGc() {
+	postStartGcMu.Lock()
+	if postStartGcTimer != nil {
+		postStartGcTimer.Stop()
+		postStartGcTimer = nil
+	}
+	postStartGcMu.Unlock()
+}
 
 type runningTun struct {
 	closer io.Closer
@@ -287,6 +377,13 @@ func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.ch
 			cfg.General.SocksPort = 0
 			cfg.General.RedirPort = 0
 			cfg.General.TProxyPort = 0
+			// Enforce mobile RAM safeguards regardless of profile YAML overrides.
+			cfg.General.GeoAutoUpdate = false
+			cfg.General.GeodataMode = false
+			cfg.General.GeodataLoader = "memconservative"
+			if cfg.General.FindProcessMode == process.FindProcessAlways {
+				cfg.General.FindProcessMode = process.FindProcessStrict
+			}
 			// Disable all other controller endpoints and external UI hooks so
 			// the authenticated UDS gateway is the sole control plane.
 			cfg.Controller.ExternalControllerTLS = ""
@@ -298,7 +395,9 @@ func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.ch
 		},
 	}
 
-	if err := hub.Parse(configBytes, opts...); err != nil {
+	err := hub.Parse(configBytes, opts...)
+	configBytes = nil
+	if err != nil {
 		if innerSockPath != "" {
 			_ = os.Remove(innerSockPath)
 		}
@@ -318,6 +417,7 @@ func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.ch
 		activeInnerSockPath = innerSockPath
 	}
 
+	schedulePostStartGc()
 	return C.CString("")
 }
 
@@ -356,6 +456,7 @@ func goStartTun(tunFd C.int, cStack *C.char, cGateway *C.char, cDns *C.char, han
 
 	rt.closer = closer
 	globalLogRing.Push("info", fmt.Sprintf("Android TUN attached (stack=%s, gateway=%s)", stack, gateway))
+	schedulePostStartGc()
 	return C.CString("")
 }
 
@@ -368,6 +469,8 @@ func goStopTun() {
 
 //export goStopCore
 func goStopCore() {
+	cancelPostStartGc()
+
 	tunMu.Lock()
 	stopTunLocked()
 	tunMu.Unlock()
