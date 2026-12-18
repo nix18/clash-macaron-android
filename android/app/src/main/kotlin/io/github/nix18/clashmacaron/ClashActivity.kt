@@ -69,8 +69,17 @@ class ClashActivity : NativeActivity() {
             val statusMessage = intent.getStringExtra(VpnIpc.EXTRA_STATUS_MESSAGE).orEmpty()
             val socketPath = intent.getStringExtra(VpnIpc.EXTRA_SOCKET_PATH).orEmpty()
             val secret = intent.getStringExtra(VpnIpc.EXTRA_SECRET).orEmpty()
+            val mode = intent.getStringExtra(VpnIpc.EXTRA_MODE).orEmpty()
+            val startedAtMs = intent.getLongExtra(VpnIpc.EXTRA_STARTED_AT_MS, 0L)
             safeNativeCall {
-                NativeBridge.nativeOnVpnStateChanged(running, statusMessage, socketPath, secret)
+                NativeBridge.nativeOnVpnStateChanged(
+                    running,
+                    statusMessage,
+                    socketPath,
+                    secret,
+                    mode,
+                    startedAtMs,
+                )
             }
         }
     }
@@ -150,6 +159,8 @@ class ClashActivity : NativeActivity() {
                             "VPN permission denied",
                             pending?.socketPath.orEmpty(),
                             pending?.secret.orEmpty(),
+                            pending?.mode.orEmpty(),
+                            0L,
                         )
                     }
                 }
@@ -225,6 +236,8 @@ class ClashActivity : NativeActivity() {
                             t.message ?: "VPN consent error",
                             requested.socketPath,
                             requested.secret,
+                            requested.mode,
+                            0L,
                         )
                     }
                 }
@@ -238,10 +251,11 @@ class ClashActivity : NativeActivity() {
 
     fun requestStopVpn() {
         val state = VpnIpc.readState(this)
-        if (!VpnIpc.isVpnProcessAlive(this, state.pid)) {
+        if (!VpnIpc.isVpnProcessAlive(this, state.pid, state.socketPath)) {
             val stopped = state.copy(
                 running = false,
                 pid = 0,
+                startedAtMs = 0L,
                 statusMessage = getString(R.string.vpn_status_stopped),
             )
             VpnIpc.writeState(this, stopped)
@@ -251,6 +265,8 @@ class ClashActivity : NativeActivity() {
                     stopped.statusMessage,
                     stopped.socketPath,
                     stopped.secret,
+                    stopped.mode,
+                    0L,
                 )
             }
             return
@@ -260,6 +276,10 @@ class ClashActivity : NativeActivity() {
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to send stop intent to ClashVpnService", t)
         }
+    }
+
+    fun requestVpnStateSync() {
+        syncVpnStateToNative()
     }
 
     fun queryVpnRunning(): Boolean = VpnIpc.queryLiveRunning(this)
@@ -414,6 +434,8 @@ class ClashActivity : NativeActivity() {
                     t.message ?: "Failed to start VPN service",
                     state.socketPath,
                     state.secret,
+                    state.mode,
+                    0L,
                 )
             }
         }
@@ -432,10 +454,18 @@ class ClashActivity : NativeActivity() {
 
     private fun syncVpnStateToNative() {
         val state = VpnIpc.readState(this)
-        val liveRunning = state.running && VpnIpc.isVpnProcessAlive(this, state.pid)
+        val liveRunning = state.running && VpnIpc.isVpnProcessAlive(this, state.pid, state.socketPath)
         val msg = if (liveRunning) state.statusMessage else getString(R.string.vpn_status_stopped)
+        val startedAtMs = if (liveRunning) state.startedAtMs else 0L
         safeNativeCall {
-            NativeBridge.nativeOnVpnStateChanged(liveRunning, msg, state.socketPath, state.secret)
+            NativeBridge.nativeOnVpnStateChanged(
+                liveRunning,
+                msg,
+                state.socketPath,
+                state.secret,
+                state.mode,
+                startedAtMs,
+            )
         }
     }
 

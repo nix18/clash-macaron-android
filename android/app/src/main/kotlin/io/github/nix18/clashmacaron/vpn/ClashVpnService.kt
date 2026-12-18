@@ -4,9 +4,11 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
@@ -17,23 +19,30 @@ import android.net.NetworkRequest
 import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.os.Process
 import android.service.quicksettings.TileService
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import io.github.nix18.clashmacaron.ClashActivity
 import io.github.nix18.clashmacaron.ClashTileService
 import io.github.nix18.clashmacaron.R
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.SecureRandom
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -44,6 +53,12 @@ class ClashVpnService : VpnService() {
         private const val TAG = "ClashVpnService"
         private const val NOTIF_CHANNEL_ID = "clash_macaron_vpn"
         private const val NOTIF_ID = 1001
+        private const val NOTIF_REQ_OPEN = 0
+        private const val NOTIF_REQ_STOP = 1
+        private const val NOTIF_REQ_MODE_RULE = 11
+        private const val NOTIF_REQ_MODE_GLOBAL = 12
+        private const val NOTIF_REQ_MODE_DIRECT = 13
+
         private const val TUN_MTU = 9000
         private const val TUN_IPV4_ADDR = "172.19.0.1"
         private const val TUN_IPV4_PREFIX = 30
@@ -111,15 +126,27 @@ class ClashVpnService : VpnService() {
             "208.0.0.0" to 4,
         )
 
+        // Android ProxyInfo exclusion list uses glob patterns (NOT CIDR notation).
         private val HTTP_PROXY_BYPASS_LIST: List<String> = listOf(
             "localhost",
-            "127.0.0.1",
-            "::1",
-            "10.0.0.0/8",
-            "172.16.0.0/12",
-            "192.168.0.0/16",
+            "*.local",
+            "127.*",
+            "10.*",
+            "172.16.*",
+            "172.17.*",
+            "172.18.*",
+            "172.19.*",
+            "172.2*",
+            "172.30.*",
+            "172.31.*",
+            "192.168.*",
         )
     }
+
+    private data class TrackedNetwork(
+        @Volatile var linkProperties: LinkProperties? = null,
+        @Volatile var losingDeadlineMs: Long = 0L,
+    )
 
     private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "clash-vpn-worker").apply { isDaemon = false }
@@ -128,9 +155,21 @@ class ClashVpnService : VpnService() {
     private val serviceScope = CoroutineScope(SupervisorJob() + workerDispatcher)
 
     private var connectivityManager: ConnectivityManager? = null
+    private var notificationManager: NotificationManager? = null
+    private var powerManager: PowerManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private val underlyingNetworks = ConcurrentHashMap<Network, LinkProperties>()
+    private val underlyingNetworks = ConcurrentHashMap<Network, TrackedNetwork>()
+    @Volatile
+    private var preferredInitialNetwork: Network? = null
     private var lastPushedDnsCsv: String = ""
+    private var lastAppliedUnderlyingIds: List<Long> = emptyList()
+
+    private val screenInteractive = AtomicBoolean(true)
+    private var screenReceiverRegistered = false
+    private val notifWakeChannel = Channel<Unit>(Channel.CONFLATED)
+    private var notifTickerJob: Job? = null
+    private var lastNotifKey: String = ""
+
     @Volatile
     private var coreInitialized = false
     private var coreActive = false
@@ -139,9 +178,26 @@ class ClashVpnService : VpnService() {
     private var isRunning = false
     private var currentState: VpnState = VpnState()
 
+    private val screenStateReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenInteractive.set(false)
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    screenInteractive.set(true)
+                    notifWakeChannel.trySend(Unit)
+                }
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         connectivityManager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        notificationManager = getSystemService(NotificationManager::class.java)
+        powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        screenInteractive.set(powerManager?.isInteractive ?: true)
         ensureNotificationChannel()
     }
 
@@ -159,8 +215,16 @@ class ClashVpnService : VpnService() {
             return START_NOT_STICKY
         }
 
+        if (action == VpnIpc.ACTION_SET_MODE) {
+            val targetMode = VpnIpc.normalizeMode(intent.getStringExtra(VpnIpc.EXTRA_MODE))
+            serviceScope.launch {
+                handleSetModeFromNotification(targetMode)
+            }
+            return START_STICKY
+        }
+
         // Must enter foreground immediately to satisfy Android FGS startup budget.
-        enterForeground(getString(R.string.vpn_status_connecting))
+        enterForeground(buildStatusNotification(getString(R.string.vpn_status_connecting)))
 
         val saved = VpnIpc.readState(this)
         val rawStartState = when (action) {
@@ -181,12 +245,15 @@ class ClashVpnService : VpnService() {
                 ipv6 = intent.getBooleanExtra(VpnIpc.EXTRA_IPV6, saved.ipv6),
                 bypassLan = intent.getBooleanExtra(VpnIpc.EXTRA_BYPASS_LAN, saved.bypassLan),
                 mixedPort = intent.getIntExtra(VpnIpc.EXTRA_MIXED_PORT, saved.mixedPort),
+                mode = VpnIpc.normalizeMode(intent.getStringExtra(VpnIpc.EXTRA_MODE) ?: saved.mode),
+                startedAtMs = 0L,
             )
             // Handles Always-On VPN (VpnService.SERVICE_INTERFACE) and sticky restarts (intent == null).
             else -> saved.copy(
                 running = false,
                 pid = Process.myPid(),
                 statusMessage = getString(R.string.vpn_status_connecting),
+                startedAtMs = 0L,
             )
         }
         val startState = if (rawStartState.secret.isBlank()) {
@@ -231,6 +298,10 @@ class ClashVpnService : VpnService() {
     override fun onDestroy() {
         // Signal any queued/in-flight start to abort cleanly before tearing down.
         destroyed.set(true)
+        unregisterScreenReceiver()
+        notifTickerJob?.cancel()
+        notifTickerJob = null
+        notifWakeChannel.close()
         serviceScope.cancel()
 
         // Serialize native teardown on the single-threaded workerExecutor so
@@ -292,7 +363,7 @@ class ClashVpnService : VpnService() {
         if (destroyed.get()) return
         currentState = params
         // Persist latest configuration immediately so Always-On / Tile / BootReceiver stay in sync.
-        VpnIpc.writeState(this, params.copy(running = false, pid = 0))
+        VpnIpc.writeState(this, params.copy(running = false, pid = 0, startedAtMs = 0L))
 
         try {
             if (isRunning || coreActive) {
@@ -321,9 +392,9 @@ class ClashVpnService : VpnService() {
                 sockParent.mkdirs()
             }
 
-            // Capture underlying non-VPN system DNS servers BEFORE builder.establish()
-            // switches activeNetwork to the VPN interface.
-            val initialDnsCsv = captureUnderlyingSystemDnsCsv()
+            // Capture active non-VPN physical networks & DNS BEFORE builder.establish()
+            // promotes the TUN interface to system activeNetwork.
+            val (initialUnderlying, initialDnsCsv) = captureInitialUnderlyingNetworksAndDns()
 
             coreActive = true
             val startCoreErr = ClashCoreBridge.nativeStartCore(
@@ -336,7 +407,7 @@ class ClashVpnService : VpnService() {
             }
             if (destroyed.get()) return
 
-            val builder = buildVpnInterface(params)
+            val builder = buildVpnInterface(params, initialUnderlying)
             val pfd = builder.establish()
                 ?: throw IllegalStateException("VpnService.Builder.establish returned null")
             if (destroyed.get()) {
@@ -356,10 +427,12 @@ class ClashVpnService : VpnService() {
             } else {
                 "$TUN_IPV4_ADDR/$TUN_IPV4_PREFIX"
             }
+            // Hijack all port-53 DNS entering the TUN (0.0.0.0:53 / [::]:53) plus TUN virtual DNS,
+            // preventing dual-network Wi-Fi + Cellular DNS blackholes.
             val dns = if (params.ipv6) {
-                "$TUN_IPV4_DNS,$TUN_IPV6_DNS"
+                "0.0.0.0:53,[::]:53,$TUN_IPV4_DNS,$TUN_IPV6_DNS"
             } else {
-                TUN_IPV4_DNS
+                "0.0.0.0:53,$TUN_IPV4_DNS"
             }
 
             val tunErr = ClashCoreBridge.nativeStartTun(
@@ -377,6 +450,7 @@ class ClashVpnService : VpnService() {
             isRunning = true
             if (destroyed.get()) return
             lastPushedDnsCsv = ""
+            lastAppliedUnderlyingIds = initialUnderlying.map { it.networkHandle }
             if (initialDnsCsv.isNotEmpty()) {
                 try {
                     ClashCoreBridge.nativeUpdateDns(initialDnsCsv)
@@ -387,16 +461,23 @@ class ClashVpnService : VpnService() {
             }
             registerNetworkCallback()
 
+            val liveMode = queryLiveModeOrFallback(params.mode)
             val connectedText = getString(R.string.vpn_status_connected)
-            enterForeground(connectedText)
-
+            val startedAtMs = System.currentTimeMillis()
             val activeState = params.copy(
                 running = true,
                 pid = Process.myPid(),
                 statusMessage = connectedText,
+                mode = liveMode,
+                startedAtMs = startedAtMs,
             )
             currentState = activeState
             VpnIpc.writeState(this, activeState)
+
+            lastNotifKey = ""
+            enterForeground(buildLiveNotification(liveMode, 0L, 0L, 0L, 0L))
+            startNotificationTicker()
+
             broadcastState(activeState)
             requestTileRefresh()
         } catch (t: Throwable) {
@@ -417,6 +498,7 @@ class ClashVpnService : VpnService() {
         keepBroadcast: Boolean = true,
         fromDestroy: Boolean = false,
     ) {
+        stopNotificationTicker()
         unregisterNetworkCallback()
         if (fromDestroy && !isRunning && !coreActive) {
             return
@@ -438,6 +520,7 @@ class ClashVpnService : VpnService() {
         val stopped = currentState.copy(
             running = false,
             pid = 0,
+            startedAtMs = 0L,
             statusMessage = statusMessage,
         )
         currentState = stopped
@@ -448,13 +531,71 @@ class ClashVpnService : VpnService() {
         }
     }
 
-    private fun buildVpnInterface(params: VpnState): Builder {
+    private fun handleSetModeFromNotification(targetMode: String) {
+        if (!isRunning || !coreActive || destroyed.get()) return
+        val err = try {
+            ClashCoreBridge.nativeSetMode(targetMode)
+        } catch (t: Throwable) {
+            Log.w(TAG, "nativeSetMode($targetMode) failed", t)
+            t.message ?: "error"
+        }
+        if (err.isNotEmpty()) {
+            Log.w(TAG, "nativeSetMode($targetMode) returned error: $err")
+            return
+        }
+
+        val updated = currentState.copy(mode = targetMode)
+        currentState = updated
+        VpnIpc.writeState(this, updated)
+        persistModeToMihomoYaml(targetMode)
+        refreshLiveNotification(force = true)
+        broadcastState(updated)
+    }
+
+    private fun persistModeToMihomoYaml(mode: String) {
+        try {
+            val file = File(noBackupFilesDir, "mihomo.yaml")
+            if (!file.isFile) return
+            val raw = file.readText(Charsets.UTF_8)
+            val modeRegex = Regex("(?m)^mode:\\s*.*$")
+            val updated = if (modeRegex.containsMatchIn(raw)) {
+                modeRegex.replaceFirst(raw, "mode: $mode")
+            } else {
+                val sep = if (raw.endsWith('\n') || raw.isEmpty()) "" else "\n"
+                "${raw}${sep}mode: $mode\n"
+            }
+            val tmp = File(file.parentFile, ".mihomo.yaml.tmp.${Process.myPid()}")
+            tmp.writeText(updated, Charsets.UTF_8)
+            if (!tmp.renameTo(file)) {
+                file.writeText(updated, Charsets.UTF_8)
+                tmp.delete()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "persistModeToMihomoYaml($mode) ignored", t)
+        }
+    }
+
+    private fun queryLiveModeOrFallback(fallback: String): String {
+        if (!coreActive) return VpnIpc.normalizeMode(fallback)
+        return try {
+            val raw = ClashCoreBridge.nativeGetMode()
+            if (raw.isBlank()) VpnIpc.normalizeMode(fallback) else VpnIpc.normalizeMode(raw)
+        } catch (_: Throwable) {
+            VpnIpc.normalizeMode(fallback)
+        }
+    }
+
+    private fun buildVpnInterface(
+        params: VpnState,
+        initialUnderlying: Array<Network>,
+    ): Builder {
         val builder = Builder()
             .setSession(getString(R.string.app_name))
             .setMtu(TUN_MTU)
             .addAddress(TUN_IPV4_ADDR, TUN_IPV4_PREFIX)
             .addDnsServer(TUN_IPV4_DNS)
             .setBlocking(false)
+            .allowBypass()
 
         if (params.ipv6) {
             builder.addAddress(TUN_IPV6_ADDR, TUN_IPV6_PREFIX)
@@ -465,9 +606,11 @@ class ClashVpnService : VpnService() {
             for ((addr, prefixLen) in BYPASS_LAN_IPV4_ROUTES) {
                 builder.addRoute(addr, prefixLen)
             }
+            builder.addRoute(TUN_IPV4_DNS, 32)
             if (params.ipv6) {
                 builder.addRoute("2000::", 3)
                 builder.addRoute("fdfe:dcba:9876::", TUN_IPV6_PREFIX)
+                builder.addRoute(TUN_IPV6_DNS, 128)
             }
         } else {
             builder.addRoute("0.0.0.0", 0)
@@ -476,16 +619,28 @@ class ClashVpnService : VpnService() {
             }
         }
 
+        if (initialUnderlying.isNotEmpty()) {
+            try {
+                builder.setUnderlyingNetworks(initialUnderlying)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Builder.setUnderlyingNetworks failed", t)
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
             if (params.mixedPort in 1..65535) {
-                builder.setHttpProxy(
-                    ProxyInfo.buildDirectProxy(
-                        "127.0.0.1",
-                        params.mixedPort,
-                        HTTP_PROXY_BYPASS_LIST,
+                try {
+                    builder.setHttpProxy(
+                        ProxyInfo.buildDirectProxy(
+                            "127.0.0.1",
+                            params.mixedPort,
+                            HTTP_PROXY_BYPASS_LIST,
+                        )
                     )
-                )
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Builder.setHttpProxy ignored", t)
+                }
             }
         }
 
@@ -496,7 +651,7 @@ class ClashVpnService : VpnService() {
             .filter { it.isNotEmpty() }
             .distinct()
 
-        when (params.perAppMode.lowercase()) {
+        when (params.perAppMode.lowercase(Locale.ROOT)) {
             "whitelist" -> {
                 val allowed = packages.filter { it != packageName }
                 if (allowed.isNotEmpty()) {
@@ -551,6 +706,115 @@ class ClashVpnService : VpnService() {
         return sb.toString()
     }
 
+    // -------------------------------------------------------------------------
+    // Dual-Network (Wi-Fi + Cellular) Underlying Network & System DNS Tracking
+    // -------------------------------------------------------------------------
+
+    private fun isEligiblePhysicalCaps(caps: NetworkCapabilities?): Boolean {
+        if (caps == null) return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)) return false
+        return true
+    }
+
+    private fun scorePhysicalNetwork(
+        net: Network,
+        caps: NetworkCapabilities,
+        tracked: TrackedNetwork?,
+        activeNonVpn: Network?,
+        nowMs: Long,
+    ): Int {
+        val losingPenalty = if (tracked != null && tracked.losingDeadlineMs > nowMs) -1000 else 0
+        val foregroundBonus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_FOREGROUND)
+        ) {
+            30
+        } else {
+            0
+        }
+        val activeBonus = if (activeNonVpn != null && net == activeNonVpn) 25 else 0
+        val transportScore = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 20
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 15
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_USB) -> 12
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> 10
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 5
+            else -> 2
+        }
+        // Keep VALIDATED as a gentle tiebreaker so active foreground Wi-Fi behind GFW
+        // is never overridden by standby cellular DNS.
+        val validatedBonus = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 3 else 0
+        return losingPenalty + foregroundBonus + activeBonus + transportScore + validatedBonus
+    }
+
+    private fun captureInitialUnderlyingNetworksAndDns(): Pair<Array<Network>, String> {
+        val cm = connectivityManager ?: return Pair(emptyArray(), "")
+        return try {
+            val candidates = LinkedHashMap<Network, TrackedNetwork>()
+            val activeNet = cm.activeNetwork
+            val activeNonVpn = if (activeNet != null && isEligiblePhysicalCaps(cm.getNetworkCapabilities(activeNet))) {
+                activeNet
+            } else {
+                null
+            }
+            preferredInitialNetwork = activeNonVpn
+            if (activeNonVpn != null) {
+                candidates[activeNonVpn] = TrackedNetwork(linkProperties = cm.getLinkProperties(activeNonVpn))
+            }
+            @Suppress("DEPRECATION")
+            val allNetworks = cm.allNetworks
+            for (net in allNetworks) {
+                if (candidates.containsKey(net)) continue
+                if (!isEligiblePhysicalCaps(cm.getNetworkCapabilities(net))) continue
+                candidates[net] = TrackedNetwork(linkProperties = cm.getLinkProperties(net))
+            }
+            rankUnderlyingNetworksAndDns(cm, candidates, activeNonVpn)
+        } catch (t: Throwable) {
+            Log.w(TAG, "captureInitialUnderlyingNetworksAndDns failed", t)
+            Pair(emptyArray(), "")
+        }
+    }
+
+    private fun rankUnderlyingNetworksAndDns(
+        cm: ConnectivityManager,
+        entries: Map<Network, TrackedNetwork>,
+        activeNonVpn: Network?,
+    ): Pair<Array<Network>, String> {
+        val nowMs = System.currentTimeMillis()
+        val scored = mutableListOf<Triple<Int, Network, LinkProperties?>>()
+        for ((net, tracked) in entries) {
+            val caps = try {
+                cm.getNetworkCapabilities(net)
+            } catch (_: Throwable) {
+                null
+            }
+            if (!isEligiblePhysicalCaps(caps)) continue
+            val lp = tracked.linkProperties ?: try {
+                cm.getLinkProperties(net)
+            } catch (_: Throwable) {
+                null
+            }
+            val score = scorePhysicalNetwork(net, caps!!, tracked, activeNonVpn, nowMs)
+            scored.add(Triple(score, net, lp))
+        }
+        scored.sortByDescending { it.first }
+
+        val orderedNets = scored.map { it.second }.toTypedArray()
+        var chosenDnsCsv = ""
+        for ((_, _, lp) in scored) {
+            if (lp != null) {
+                val csv = extractDnsCsv(lp)
+                if (csv.isNotEmpty()) {
+                    chosenDnsCsv = csv
+                    break
+                }
+            }
+        }
+        return Pair(orderedNets, chosenDnsCsv)
+    }
+
     private fun registerNetworkCallback() {
         unregisterNetworkCallback(resetLastDns = false)
         val cm = connectivityManager ?: return
@@ -558,39 +822,76 @@ class ClashVpnService : VpnService() {
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
             .build()
         val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val caps = try {
+                    cm.getNetworkCapabilities(network)
+                } catch (_: Throwable) {
+                    null
+                }
+                if (!isEligiblePhysicalCaps(caps)) {
+                    underlyingNetworks.remove(network)
+                    return
+                }
+                val lp = try {
+                    cm.getLinkProperties(network)
+                } catch (_: Throwable) {
+                    null
+                }
+                underlyingNetworks[network] = TrackedNetwork(linkProperties = lp, losingDeadlineMs = 0L)
+                recomputeUnderlyingNetworksAndDns()
+            }
+
+            override fun onLosing(network: Network, maxMsToLive: Int) {
+                underlyingNetworks[network]?.losingDeadlineMs = System.currentTimeMillis() + maxMsToLive
+                if (preferredInitialNetwork == network) {
+                    preferredInitialNetwork = null
+                }
+                recomputeUnderlyingNetworksAndDns()
+            }
+
             override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
                 val caps = try {
                     cm.getNetworkCapabilities(network)
                 } catch (_: Throwable) {
                     null
                 }
-                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                if (!isEligiblePhysicalCaps(caps)) {
                     underlyingNetworks.remove(network)
+                    recomputeUnderlyingNetworksAndDns()
                     return
                 }
-                underlyingNetworks[network] = linkProperties
-                recomputeAndPushBestDns()
+                val existing = underlyingNetworks.computeIfAbsent(network) { TrackedNetwork() }
+                existing.linkProperties = linkProperties
+                recomputeUnderlyingNetworksAndDns()
             }
 
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
-                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
-                    !networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                ) {
+                if (!isEligiblePhysicalCaps(networkCapabilities)) {
                     underlyingNetworks.remove(network)
-                } else if (!underlyingNetworks.containsKey(network)) {
-                    try {
-                        cm.getLinkProperties(network)?.let { underlyingNetworks[network] = it }
-                    } catch (_: Throwable) {
+                    if (preferredInitialNetwork == network) {
+                        preferredInitialNetwork = null
+                    }
+                } else {
+                    val existing = underlyingNetworks.computeIfAbsent(network) { TrackedNetwork() }
+                    if (existing.linkProperties == null) {
+                        try {
+                            existing.linkProperties = cm.getLinkProperties(network)
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
-                recomputeAndPushBestDns()
+                recomputeUnderlyingNetworksAndDns()
             }
 
             override fun onLost(network: Network) {
                 underlyingNetworks.remove(network)
-                recomputeAndPushBestDns()
+                if (preferredInitialNetwork == network) {
+                    preferredInitialNetwork = null
+                }
+                recomputeUnderlyingNetworksAndDns()
             }
         }
         try {
@@ -603,6 +904,8 @@ class ClashVpnService : VpnService() {
 
     private fun unregisterNetworkCallback(resetLastDns: Boolean = true) {
         underlyingNetworks.clear()
+        preferredInitialNetwork = null
+        lastAppliedUnderlyingIds = emptyList()
         if (resetLastDns) {
             lastPushedDnsCsv = ""
         }
@@ -619,100 +922,14 @@ class ClashVpnService : VpnService() {
             @Suppress("DEPRECATION")
             val allNetworks = cm.allNetworks
             for (net in allNetworks) {
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                val lp = cm.getLinkProperties(net) ?: continue
-                underlyingNetworks[net] = lp
+                val caps = cm.getNetworkCapabilities(net)
+                if (!isEligiblePhysicalCaps(caps)) continue
+                val lp = cm.getLinkProperties(net)
+                underlyingNetworks[net] = TrackedNetwork(linkProperties = lp)
             }
         } catch (t: Throwable) {
             Log.w(TAG, "seedUnderlyingNetworks failed", t)
         }
-    }
-
-    private fun captureUnderlyingSystemDnsCsv(): String {
-        val cm = connectivityManager ?: return ""
-        return try {
-            val candidates = LinkedHashMap<Network, LinkProperties>()
-            val activeNet = cm.activeNetwork
-            if (activeNet != null) {
-                val activeCaps = cm.getNetworkCapabilities(activeNet)
-                if (activeCaps != null &&
-                    !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                ) {
-                    cm.getLinkProperties(activeNet)?.let { candidates[activeNet] = it }
-                }
-            }
-            @Suppress("DEPRECATION")
-            val allNetworks = cm.allNetworks
-            for (net in allNetworks) {
-                if (candidates.containsKey(net)) continue
-                val caps = cm.getNetworkCapabilities(net) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-                cm.getLinkProperties(net)?.let { candidates[net] = it }
-            }
-            selectBestUnderlyingDnsCsv(cm, candidates.entries.map { it.key to it.value })
-        } catch (t: Throwable) {
-            Log.w(TAG, "captureUnderlyingSystemDnsCsv failed", t)
-            ""
-        }
-    }
-
-    private fun selectBestUnderlyingDnsCsv(
-        cm: ConnectivityManager,
-        entries: Collection<Pair<Network, LinkProperties>>,
-    ): String {
-        val activeNonVpn = try {
-            val activeNet = cm.activeNetwork
-            if (activeNet != null) {
-                val caps = cm.getNetworkCapabilities(activeNet)
-                if (caps != null &&
-                    !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) &&
-                    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                ) {
-                    activeNet
-                } else {
-                    null
-                }
-            } else {
-                null
-            }
-        } catch (_: Throwable) {
-            null
-        }
-
-        var bestScore = -1
-        var bestDnsCsv = ""
-        for ((net, lp) in entries) {
-            val caps = try {
-                cm.getNetworkCapabilities(net)
-            } catch (_: Throwable) {
-                null
-            } ?: continue
-            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
-            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
-
-            val dnsCsv = extractDnsCsv(lp)
-            if (dnsCsv.isEmpty()) continue
-
-            val validatedBonus = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 100 else 0
-            val transportScore = when {
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 40
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 30
-                net == activeNonVpn -> 20
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 10
-                else -> 5
-            }
-            val activeBonus = if (net == activeNonVpn) 2 else 0
-            val score = validatedBonus + transportScore + activeBonus
-            if (score > bestScore) {
-                bestScore = score
-                bestDnsCsv = dnsCsv
-            }
-        }
-        return bestDnsCsv
     }
 
     private fun extractDnsCsv(linkProperties: LinkProperties): String =
@@ -722,25 +939,180 @@ class ClashVpnService : VpnService() {
             .distinct()
             .joinToString(",")
 
-    private fun recomputeAndPushBestDns() {
+    private fun recomputeUnderlyingNetworksAndDns() {
         if (!isRunning || destroyed.get()) return
         serviceScope.launch {
             if (!isRunning || destroyed.get()) return@launch
             val cm = connectivityManager ?: return@launch
-            val snapshot = underlyingNetworks.entries.map { it.key to it.value }
-            val dnsCsv = selectBestUnderlyingDnsCsv(cm, snapshot)
-            if (dnsCsv.isEmpty() || dnsCsv == lastPushedDnsCsv) return@launch
-            lastPushedDnsCsv = dnsCsv
-            try {
-                ClashCoreBridge.nativeUpdateDns(dnsCsv)
-            } catch (t: Throwable) {
-                Log.w(TAG, "nativeUpdateDns failed", t)
+            val snapshot = LinkedHashMap(underlyingNetworks)
+            val (orderedNets, dnsCsv) = rankUnderlyingNetworksAndDns(cm, snapshot, preferredInitialNetwork)
+
+            val newIds = orderedNets.map { it.networkHandle }
+            if (newIds != lastAppliedUnderlyingIds) {
+                lastAppliedUnderlyingIds = newIds
+                try {
+                    setUnderlyingNetworks(if (orderedNets.isEmpty()) null else orderedNets)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "setUnderlyingNetworks failed", t)
+                }
+            }
+
+            if (dnsCsv.isNotEmpty() && dnsCsv != lastPushedDnsCsv) {
+                lastPushedDnsCsv = dnsCsv
+                try {
+                    ClashCoreBridge.nativeUpdateDns(dnsCsv)
+                } catch (t: Throwable) {
+                    Log.w(TAG, "nativeUpdateDns failed", t)
+                }
             }
         }
     }
 
+    // -------------------------------------------------------------------------
+    // Live Speed & One-Tap Mode-Switching Persistent Foreground Notification
+    // -------------------------------------------------------------------------
+
+    private fun registerScreenReceiver() {
+        if (screenReceiverRegistered) return
+        screenInteractive.set(powerManager?.isInteractive ?: true)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                screenStateReceiver,
+                filter,
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            screenReceiverRegistered = true
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to register screen state receiver", t)
+        }
+    }
+
+    private fun unregisterScreenReceiver() {
+        if (!screenReceiverRegistered) return
+        screenReceiverRegistered = false
+        try {
+            unregisterReceiver(screenStateReceiver)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun startNotificationTicker() {
+        stopNotificationTicker()
+        registerScreenReceiver()
+        notifTickerJob = serviceScope.launch {
+            while (isActive && isRunning && !destroyed.get()) {
+                if (!screenInteractive.get()) {
+                    // 0 Hz while screen is off; wake immediately on ACTION_SCREEN_ON / USER_PRESENT.
+                    notifWakeChannel.receiveCatching()
+                    continue
+                }
+                refreshLiveNotification(force = false)
+                delay(1000L)
+            }
+        }
+    }
+
+    private fun stopNotificationTicker() {
+        notifTickerJob?.cancel()
+        notifTickerJob = null
+        lastNotifKey = ""
+        unregisterScreenReceiver()
+    }
+
+    private fun refreshLiveNotification(force: Boolean) {
+        if (!isRunning || !coreActive || destroyed.get()) return
+        val stats = try {
+            ClashCoreBridge.nativeGetTrafficStats()
+        } catch (_: Throwable) {
+            null
+        }
+        val upNow = stats?.getOrNull(0)?.coerceAtLeast(0L) ?: 0L
+        val downNow = stats?.getOrNull(1)?.coerceAtLeast(0L) ?: 0L
+        val upTotal = stats?.getOrNull(2)?.coerceAtLeast(0L) ?: 0L
+        val downTotal = stats?.getOrNull(3)?.coerceAtLeast(0L) ?: 0L
+
+        val liveMode = queryLiveModeOrFallback(currentState.mode)
+        if (liveMode != currentState.mode) {
+            val synced = currentState.copy(mode = liveMode)
+            currentState = synced
+            VpnIpc.writeState(this, synced)
+        }
+
+        val speedText = formatNotificationSpeed(downNow, upNow)
+        val totalText = formatNotificationTotal(downTotal, upTotal)
+        val key = "$liveMode|$speedText|$totalText"
+        if (!force && key == lastNotifKey) {
+            return
+        }
+        lastNotifKey = key
+
+        val notification = buildLiveNotification(liveMode, upNow, downNow, upTotal, downTotal)
+        try {
+            notificationManager?.notify(NOTIF_ID, notification)
+        } catch (t: Throwable) {
+            Log.w(TAG, "notificationManager.notify failed", t)
+        }
+    }
+
+    private fun localizedModeLabel(mode: String): String = when (VpnIpc.normalizeMode(mode)) {
+        "global" -> getString(R.string.vpn_mode_global)
+        "direct" -> getString(R.string.vpn_mode_direct)
+        else -> getString(R.string.vpn_mode_rule)
+    }
+
+    private fun formatBytesCompact(bytes: Long): String {
+        val value = bytes.coerceAtLeast(0L)
+        if (value < 1024L) return "$value B"
+        val kb = value / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(Locale.US, "%.2f MB", mb)
+        val gb = mb / 1024.0
+        return String.format(Locale.US, "%.2f GB", gb)
+    }
+
+    private fun formatNotificationSpeed(downBps: Long, upBps: Long): String =
+        getString(
+            R.string.vpn_notif_speed_fmt,
+            "${formatBytesCompact(downBps)}/s",
+            "${formatBytesCompact(upBps)}/s",
+        )
+
+    private fun formatNotificationTotal(downTotal: Long, upTotal: Long): String =
+        getString(
+            R.string.vpn_notif_total_fmt,
+            formatBytesCompact(downTotal),
+            formatBytesCompact(upTotal),
+        )
+
+    private fun buildOpenActivityPendingIntent(): PendingIntent {
+        val openIntent = Intent(this, ClashActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        return PendingIntent.getActivity(
+            this,
+            NOTIF_REQ_OPEN,
+            openIntent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+    }
+
+    private fun buildModeActionPendingIntent(requestCode: Int, mode: String): PendingIntent =
+        PendingIntent.getService(
+            this,
+            requestCode,
+            VpnIpc.buildSetModeIntent(this, mode),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
     private fun ensureNotificationChannel() {
-        val nm = getSystemService(NotificationManager::class.java) ?: return
+        val nm = notificationManager ?: getSystemService(NotificationManager::class.java) ?: return
         val channel = NotificationChannel(
             NOTIF_CHANNEL_ID,
             getString(R.string.vpn_channel_name),
@@ -748,24 +1120,16 @@ class ClashVpnService : VpnService() {
         ).apply {
             description = getString(R.string.vpn_channel_desc)
             setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
         }
         nm.createNotificationChannel(channel)
     }
 
-    private fun buildNotification(statusText: String): Notification {
-        val openIntent = Intent(this, ClashActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPending = PendingIntent.getActivity(
-            this,
-            0,
-            openIntent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-
+    private fun buildStatusNotification(statusText: String): Notification {
         val stopPending = PendingIntent.getService(
             this,
-            1,
+            NOTIF_REQ_STOP,
             VpnIpc.buildStopIntent(this),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -776,14 +1140,50 @@ class ClashVpnService : VpnService() {
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setContentIntent(openPending)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(buildOpenActivityPendingIntent())
             .addAction(0, getString(R.string.vpn_action_stop), stopPending)
             .build()
     }
 
-    private fun enterForeground(statusText: String) {
-        val notification = buildNotification(statusText)
+    private fun buildLiveNotification(
+        activeMode: String,
+        upNow: Long,
+        downNow: Long,
+        upTotal: Long,
+        downTotal: Long,
+    ): Notification {
+        val normalized = VpnIpc.normalizeMode(activeMode)
+        val title = getString(R.string.vpn_notif_title_fmt, localizedModeLabel(normalized))
+        val speedLine = formatNotificationSpeed(downNow, upNow)
+        val totalLine = formatNotificationTotal(downTotal, upTotal)
+
+        val ruleLabel = (if (normalized == "rule") "● " else "") + getString(R.string.vpn_mode_rule)
+        val globalLabel = (if (normalized == "global") "● " else "") + getString(R.string.vpn_mode_global)
+        val directLabel = (if (normalized == "direct") "● " else "") + getString(R.string.vpn_mode_direct)
+
+        return NotificationCompat.Builder(this, NOTIF_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_tile_cat)
+            .setContentTitle(title)
+            .setContentText(speedLine)
+            .setSubText(totalLine)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setContentIntent(buildOpenActivityPendingIntent())
+            .addAction(0, ruleLabel, buildModeActionPendingIntent(NOTIF_REQ_MODE_RULE, "rule"))
+            .addAction(0, globalLabel, buildModeActionPendingIntent(NOTIF_REQ_MODE_GLOBAL, "global"))
+            .addAction(0, directLabel, buildModeActionPendingIntent(NOTIF_REQ_MODE_DIRECT, "direct"))
+            .build()
+    }
+
+    private fun enterForeground(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceCompat.startForeground(
                 this,
@@ -803,6 +1203,8 @@ class ClashVpnService : VpnService() {
             putExtra(VpnIpc.EXTRA_STATUS_MESSAGE, state.statusMessage)
             putExtra(VpnIpc.EXTRA_SOCKET_PATH, state.socketPath)
             putExtra(VpnIpc.EXTRA_SECRET, state.secret)
+            putExtra(VpnIpc.EXTRA_MODE, state.mode)
+            putExtra(VpnIpc.EXTRA_STARTED_AT_MS, state.startedAtMs)
         }
         sendBroadcast(intent)
     }

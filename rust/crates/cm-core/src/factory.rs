@@ -262,19 +262,23 @@ fn synthesize_android_runtime_doc(
                 .or_insert_with(|| Value::Sequence(vec![ykey("any:53")]));
         }
 
+        // Persist selected proxy nodes & fake-ip mappings inside Mihomo's cache.db across restarts.
+        let profile_entry = root
+            .entry(ykey("profile"))
+            .or_insert_with(|| Value::Mapping(Mapping::new()));
+        if !matches!(profile_entry, Value::Mapping(_)) {
+            *profile_entry = Value::Mapping(Mapping::new());
+        }
+        if let Value::Mapping(ref mut prof_map) = profile_entry {
+            prof_map.insert(ykey("store-selected"), Value::Bool(true));
+            prof_map.insert(ykey("store-fake-ip"), Value::Bool(true));
+        }
+
         // Inject reliable IP/DoH fallback DNS so Android never stalls without /etc/resolv.conf
         enforce_android_safe_dns(root, app_cfg.ipv6);
 
-        let normalized_level = match root
-            .get("log-level")
-            .and_then(Value::as_str)
-            .unwrap_or("info")
-            .trim()
-            .to_ascii_lowercase()
-            .as_str()
-        {
+        let normalized_level = match mihomo_cfg.log_level.trim().to_ascii_lowercase().as_str() {
             "debug" => "debug",
-            "info" => "info",
             "warn" | "warning" => "warning",
             "err" | "error" => "error",
             "silent" => "silent",
@@ -306,6 +310,8 @@ const TOLERANT_STRIPPED_TOP_KEYS: &[&str] = &[
     "bind-address",
     "ipv6",
     "mode",
+    "log-level",
+    "profile",
     "geodata-loader",
     "tun",
 ];
@@ -371,6 +377,15 @@ fn synthesize_tolerant_android_runtime_yaml(
     kept.push_str(&format!("bind-address: \"{bind_addr}\"\n"));
     kept.push_str(&format!("ipv6: {}\n", app_cfg.ipv6));
     kept.push_str(&format!("mode: {}\n", mihomo_cfg.mode.as_api_str()));
+    let tolerant_level = match mihomo_cfg.log_level.trim().to_ascii_lowercase().as_str() {
+        "debug" => "debug",
+        "warn" | "warning" => "warning",
+        "err" | "error" => "error",
+        "silent" => "silent",
+        _ => "info",
+    };
+    kept.push_str(&format!("log-level: {tolerant_level}\n"));
+    kept.push_str("profile:\n  store-selected: true\n  store-fake-ip: true\n");
     kept.push_str("geodata-loader: memconservative\n");
     kept.push_str(
         "tun:\n  enable: false\n  auto-route: false\n  auto-detect-interface: false\n  stack: gvisor\n  dns-hijack:\n    - any:53\n",
@@ -615,6 +630,146 @@ pub fn extract_preview_counts(raw_yaml: &str) -> (usize, usize) {
     (node_count, rule_count)
 }
 
+/// Extracts `proxy_name -> (server, port)` from raw profile YAML for offline TCP latency probes.
+/// Supports both strict YAML and tolerant duplicate-key YAML fallback.
+pub fn extract_proxy_endpoints_from_yaml(raw_yaml: &str) -> HashMap<String, (String, u16)> {
+    let mut out = HashMap::new();
+    if let Ok(Value::Mapping(root)) = parse_profile_yaml(raw_yaml, "endpoints") {
+        if let Some(Value::Sequence(proxies)) = root.get("proxies") {
+            for p in proxies {
+                let Some(m) = p.as_mapping() else {
+                    continue;
+                };
+                let Some(name) = m
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(server) = m
+                    .get("server")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let port = m
+                    .get("port")
+                    .and_then(|v| {
+                        v.as_u64()
+                            .or_else(|| v.as_str().and_then(|s| s.trim().parse::<u64>().ok()))
+                    })
+                    .and_then(|p| u16::try_from(p).ok())
+                    .filter(|&p| p > 0);
+                if let Some(port) = port {
+                    out.insert(name.to_string(), (server.to_string(), port));
+                }
+            }
+        }
+        return out;
+    }
+
+    // Tolerant fallback when profile YAML has duplicate top-level keys accepted by Go yaml.v3.
+    extract_proxy_endpoints_tolerant(raw_yaml)
+}
+
+fn unquote_yaml_scalar(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        trimmed[1..trimmed.len() - 1].trim().to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn extract_proxy_endpoints_tolerant(raw_yaml: &str) -> HashMap<String, (String, u16)> {
+    let mut out = HashMap::new();
+    let mut in_proxies = false;
+    let mut cur_name: Option<String> = None;
+    let mut cur_server: Option<String> = None;
+    let mut cur_port: Option<u16> = None;
+
+    let flush = |out: &mut HashMap<String, (String, u16)>,
+                 name: &mut Option<String>,
+                 server: &mut Option<String>,
+                 port: &mut Option<u16>| {
+        if let (Some(n), Some(s), Some(p)) = (name.take(), server.take(), port.take()) {
+            if !n.is_empty() && !s.is_empty() && p > 0 {
+                out.insert(n, (s, p));
+            }
+        }
+    };
+
+    for line in raw_yaml.lines() {
+        if let Some(key) = top_level_yaml_key(line) {
+            if in_proxies {
+                flush(&mut out, &mut cur_name, &mut cur_server, &mut cur_port);
+            }
+            in_proxies = key == "proxies";
+            continue;
+        }
+        if !in_proxies {
+            continue;
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('-') {
+            flush(&mut out, &mut cur_name, &mut cur_server, &mut cur_port);
+            let rest = rest.trim();
+            if rest.starts_with('{') && rest.ends_with('}') {
+                if let Ok(Value::Mapping(m)) = serde_yaml_ng::from_str::<Value>(rest) {
+                    if let (Some(n), Some(s), Some(p)) = (
+                        m.get("name").and_then(Value::as_str),
+                        m.get("server").and_then(Value::as_str),
+                        m.get("port").and_then(|v| {
+                            v.as_u64()
+                                .or_else(|| v.as_str().and_then(|x| x.trim().parse::<u64>().ok()))
+                        }),
+                    ) {
+                        if let Ok(port) = u16::try_from(p) {
+                            if port > 0 {
+                                out.insert(n.trim().to_string(), (s.trim().to_string(), port));
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if let Some((k, v)) = rest.split_once(':') {
+                let k = k.trim();
+                let v = unquote_yaml_scalar(v);
+                match k {
+                    "name" => cur_name = Some(v),
+                    "server" => cur_server = Some(v),
+                    "port" => cur_port = v.parse::<u16>().ok(),
+                    _ => {}
+                }
+            }
+        } else if let Some((k, v)) = trimmed.split_once(':') {
+            let k = k.trim();
+            let v = unquote_yaml_scalar(v);
+            match k {
+                "name" => cur_name = Some(v),
+                "server" => cur_server = Some(v),
+                "port" => cur_port = v.parse::<u16>().ok(),
+                _ => {}
+            }
+        }
+    }
+    if in_proxies {
+        flush(&mut out, &mut cur_name, &mut cur_server, &mut cur_port);
+    }
+    out
+}
+
 fn parse_yaml_rule_line(index: usize, line: &str) -> Option<RuleView> {
     let parts: Vec<&str> = line.split(',').map(str::trim).collect();
     if parts.len() < 2 || parts[0].is_empty() {
@@ -818,6 +973,12 @@ rules:
         assert!(out.contains("enable: false"));
         assert!(out.contains("https://doh.pub/dns-query"));
         assert!(out.contains("HK 01"));
+
+        let endpoints = extract_proxy_endpoints_from_yaml(dup_yaml);
+        assert_eq!(
+            endpoints.get("🇭🇰 HK 01"),
+            Some(&("1.2.3.4".to_string(), 443))
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

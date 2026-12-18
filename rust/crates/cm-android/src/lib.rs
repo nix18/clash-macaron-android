@@ -3,7 +3,7 @@ mod jni_bridge;
 
 use anyhow::{Context, Result};
 use cm_core::CoreController;
-use cm_types::{CoreCommand, InstalledAppInfo, PerAppProxyMode};
+use cm_types::{CoreCommand, InstalledAppInfo, OutboundMode, PerAppProxyMode};
 use parking_lot::Mutex;
 use serde::Deserialize;
 use std::path::Path;
@@ -26,6 +26,8 @@ pub enum PlatformEvent {
         status_message: String,
         socket_path: String,
         secret: String,
+        mode: String,
+        started_at_ms: i64,
     },
     DeepLink {
         url: String,
@@ -199,7 +201,12 @@ pub fn apply_platform_event<FClip, FTheme>(
             status_message,
             socket_path,
             secret,
+            mode,
+            started_at_ms,
         } => {
+            if !mode.trim().is_empty() {
+                controller.sync_external_mode(OutboundMode::parse_lossy(&mode));
+            }
             if running {
                 let resolved_sock = if socket_path.trim().is_empty() {
                     cm_core::dirs::ipc_socket_path(data_dir)
@@ -224,12 +231,17 @@ pub fn apply_platform_event<FClip, FTheme>(
                             resolved_sock,
                         ));
                         let secret_opt = (!secret.is_empty()).then_some(secret);
-                        controller.attach_live_core(endpoint, secret_opt);
+                        let started_opt = (started_at_ms > 0).then_some(started_at_ms as u64);
+                        controller.attach_live_core_with_started_at(
+                            endpoint,
+                            secret_opt,
+                            started_opt,
+                        );
                         *attached_ipc = Some(key);
                     }
                     #[cfg(not(unix))]
                     {
-                        let _ = resolved_sock;
+                        let _ = (resolved_sock, started_at_ms);
                         *attached_ipc = Some(key);
                         controller.dispatch(CoreCommand::RefreshAll);
                     }
@@ -387,6 +399,9 @@ pub fn android_main(app: slint::android::AndroidApp) {
 
     let (evt_tx, mut evt_rx) = mpsc::unbounded_channel::<PlatformEvent>();
     global_event_hub().attach(evt_tx);
+    // Explicitly sync live :vpn state once EventHub is attached so cold relaunch
+    // never misses an early onCreate broadcast while native code was initializing.
+    bridge.request_vpn_state_sync();
 
     let pump_ctrl = Arc::clone(&controller);
     let pump_dir = data_dir.clone();
@@ -622,6 +637,8 @@ mod tests {
                 status_message: "Disconnected".to_string(),
                 socket_path: String::new(),
                 secret: String::new(),
+                mode: "global".to_string(),
+                started_at_ms: 0,
             },
             &controller,
             &dir,
@@ -633,6 +650,10 @@ mod tests {
             controller.snapshot_clone().vpn_state,
             cm_types::VpnRuntimeState::Stopped
         );
+        assert_eq!(
+            controller.snapshot_clone().outbound_mode,
+            OutboundMode::Global
+        );
 
         // Error message transitions to Error
         apply_platform_event(
@@ -641,6 +662,8 @@ mod tests {
                 status_message: "VPN permission denied".to_string(),
                 socket_path: String::new(),
                 secret: String::new(),
+                mode: String::new(),
+                started_at_ms: 0,
             },
             &controller,
             &dir,

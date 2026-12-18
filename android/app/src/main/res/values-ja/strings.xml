@@ -7,4 +7,10 @@
     <string name="vpn_status_connected">接続済み</string>
     <string name="vpn_status_stopped">未接続</string>
     <string name="vpn_action_stop">停止</string>
+    <string name="vpn_mode_rule">ルール</string>
+    <string name="vpn_mode_global">グローバル</string>
+    <string name="vpn_mode_direct">ダイレクト</string>
+    <string name="vpn_notif_title_fmt">Clash Macaron · %1$s</string>
+    <string name="vpn_notif_speed_fmt">↓ %1$s   ↑ %2$s</string>
+    <string name="vpn_notif_total_fmt">↓ %1$s · ↑ %2$s</string>
 </resources>

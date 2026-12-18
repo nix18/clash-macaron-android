@@ -286,6 +286,44 @@ pub fn parse_log_frame(raw_json: &str, time_label: String) -> Option<LogEntry> {
     })
 }
 
+/// Parses the `:vpn` authenticated `/cm-logs` ring-buffer JSON payload (`{"seq":N,"logs":[...]}`).
+pub fn parse_buffered_logs_bytes(bytes: &[u8]) -> Result<(u64, Vec<LogEntry>)> {
+    let root: Value = serde_json::from_slice(bytes).context("failed to parse /cm-logs JSON")?;
+    let seq = root
+        .get("seq")
+        .and_then(Value::as_u64)
+        .context("missing seq in /cm-logs JSON")?;
+    let arr = root
+        .get("logs")
+        .and_then(Value::as_array)
+        .context("missing logs array in /cm-logs JSON")?;
+    let mut out = Vec::with_capacity(arr.len().min(MAX_LOG_ENTRIES));
+    for item in arr {
+        let Some(payload) = item.get("payload").and_then(Value::as_str) else {
+            continue;
+        };
+        if payload.trim().is_empty() {
+            continue;
+        }
+        let time = item
+            .get("time")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let level_str = item.get("type").and_then(Value::as_str).unwrap_or("info");
+        out.push(LogEntry {
+            time,
+            level: LogLevel::from_mihomo_str(level_str),
+            payload: payload.to_string(),
+        });
+    }
+    if out.len() > MAX_LOG_ENTRIES {
+        let drop_n = out.len() - MAX_LOG_ENTRIES;
+        out.drain(0..drop_n);
+    }
+    Ok((seq, out))
+}
+
 /// Stateful per-connection throughput calculator and bounded closed-connection tracker.
 #[derive(Debug, Default)]
 pub struct ConnectionTracker {

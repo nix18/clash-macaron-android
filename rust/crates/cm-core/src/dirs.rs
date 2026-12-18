@@ -188,6 +188,10 @@ pub fn mihomo_config_path(data_dir: &Path) -> PathBuf {
     data_dir.join("mihomo.yaml")
 }
 
+pub fn selected_nodes_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("selected_nodes.yaml")
+}
+
 pub fn profile_config_path(data_dir: &Path) -> PathBuf {
     data_dir.join("profile.yaml")
 }
@@ -274,6 +278,21 @@ pub fn load_or_init_profile_config(data_dir: &Path) -> Result<ProfileConfig> {
 
 pub fn save_profile_config(data_dir: &Path, cfg: &ProfileConfig) -> Result<()> {
     save_yaml(&profile_config_path(data_dir), cfg)
+}
+
+pub type SelectedNodesMap =
+    std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>;
+
+pub fn load_selected_nodes(data_dir: &Path) -> SelectedNodesMap {
+    let path = selected_nodes_path(data_dir);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return SelectedNodesMap::new();
+    };
+    serde_yaml_ng::from_str(&raw).unwrap_or_default()
+}
+
+pub fn save_selected_nodes(data_dir: &Path, map: &SelectedNodesMap) -> Result<()> {
+    save_yaml(&selected_nodes_path(data_dir), map)
 }
 
 #[cfg(test)]

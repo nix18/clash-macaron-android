@@ -129,6 +129,7 @@ export component TabProxies inherits Rectangle {
 
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: Theme.tap-min;
                             background: transparent;
 
@@ -158,6 +159,7 @@ export component TabProxies inherits Rectangle {
 
                                 VerticalLayout {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     alignment: center;
                                     spacing: 3px;
 
@@ -166,6 +168,7 @@ export component TabProxies inherits Rectangle {
                                         alignment: start;
 
                                         Text {
+                                            min-width: 0px;
                                             text: row.group-name;
                                             font-size: 14px;
                                             font-weight: 700;
@@ -186,6 +189,7 @@ export component TabProxies inherits Rectangle {
                                     }
 
                                     Text {
+                                        min-width: 0px;
                                         text: row.group-now;
                                         font-size: 12px;
                                         color: Theme.mint-fg;
@@ -195,14 +199,15 @@ export component TabProxies inherits Rectangle {
                             }
                         }
 
-                        // 1-tap Test Group button (shows streaming progress tested/total)
+                        // Fixed-width 1-tap Test Group button (shows streaming progress tested/total)
                         Rectangle {
-                            min-width: 72px;
+                            width: 82px;
                             min-height: Theme.tap-min;
                             border-radius: Theme.radius-chip;
                             background: row.group-testing ? Theme.peach-bg : Theme.sky-bg;
                             border-width: 1px;
                             border-color: row.group-testing ? Theme.peach-border : Theme.sky-border;
+                            clip: true;
 
                             accessible-role: button;
                             accessible-label: "btn-test-group:" + row.group-name;
@@ -213,8 +218,8 @@ export component TabProxies inherits Rectangle {
                             }
 
                             HorizontalLayout {
-                                padding-left: 10px;
-                                padding-right: 10px;
+                                padding-left: 8px;
+                                padding-right: 8px;
                                 spacing: 4px;
                                 alignment: center;
 
@@ -224,6 +229,7 @@ export component TabProxies inherits Rectangle {
                                 }
 
                                 Text {
+                                    min-width: 0px;
                                     text: row.group-testing && row.group-progress-text != ""
                                         ? row.group-progress-text
                                         : I18n.test-group;
@@ -231,6 +237,7 @@ export component TabProxies inherits Rectangle {
                                     font-weight: 600;
                                     color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
                                     vertical-alignment: center;
+                                    overflow: elide;
                                 }
                             }
                         }
@@ -247,6 +254,7 @@ export component TabProxies inherits Rectangle {
 
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: Theme.tap-min;
                             background: transparent;
 
@@ -262,34 +270,38 @@ export component TabProxies inherits Rectangle {
                                 spacing: 10px;
                                 alignment: stretch;
 
-                                // Macaron ISO flag badge (HK / JP / US)
-                                if (row.region-badge != "") : Rectangle {
-                                    width: 34px;
+                                // Uniform fixed-size Macaron ISO / protocol monogram badge on every node row
+                                Rectangle {
+                                    width: 38px;
                                     height: 26px;
                                     y: (parent.height - self.height) / 2;
                                     border-radius: 8px;
                                     background: row.is-selected ? Theme.mint-bg : Theme.sky-bg;
                                     border-width: 1px;
                                     border-color: row.is-selected ? Theme.mint-border : Theme.sky-border;
+                                    clip: true;
 
                                     Text {
                                         width: 100%;
                                         height: 100%;
-                                        text: row.region-badge;
+                                        text: row.region-badge != "" ? row.region-badge : "ND";
                                         font-size: 11px;
                                         font-weight: 700;
                                         color: row.is-selected ? Theme.mint-fg : Theme.sky-fg;
                                         horizontal-alignment: center;
                                         vertical-alignment: center;
+                                        overflow: elide;
                                     }
                                 }
 
                                 VerticalLayout {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     alignment: center;
                                     spacing: 3px;
 
                                     Text {
+                                        min-width: 0px;
                                         text: row.node-display-name;
                                         font-size: 13.5px;
                                         font-weight: row.is-selected ? 700 : 500;
@@ -302,10 +314,12 @@ export component TabProxies inherits Rectangle {
                                         alignment: start;
 
                                         if (row.protocol-tag != "") : Text {
+                                            min-width: 0px;
                                             text: row.protocol-tag;
                                             font-size: 11px;
                                             color: Theme.text-muted;
                                             vertical-alignment: center;
+                                            overflow: elide;
                                         }
 
                                         if (row.udp) : Rectangle {
@@ -331,9 +345,9 @@ export component TabProxies inherits Rectangle {
                             }
                         }
 
-                        // Color-coded Delay Pill (tappable for single-node test)
+                        // Uniform fixed-width color-coded Delay Pill (tappable for single-node test)
                         Rectangle {
-                            min-width: 62px;
+                            width: 72px;
                             min-height: Theme.tap-min;
                             background: transparent;
 
@@ -345,11 +359,28 @@ export component TabProxies inherits Rectangle {
                                 clicked => { root.test-node-delay(row.group-name, row.node-name); }
                             }
 
-                            MacaronBadge {
-                                x: (parent.width - self.width) / 2;
+                            Rectangle {
+                                x: 0px;
                                 y: (parent.height - self.height) / 2;
-                                text: row.delay-text;
-                                hue: Theme.delay-hue(row.delay-tier);
+                                width: 72px;
+                                height: 28px;
+                                border-radius: 9px;
+                                background: Theme.hue-bg(Theme.delay-hue(row.delay-tier));
+                                border-width: 1px;
+                                border-color: Theme.hue-border(Theme.delay-hue(row.delay-tier));
+                                clip: true;
+
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: row.delay-text;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    color: Theme.hue-fg(Theme.delay-hue(row.delay-tier));
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                             }
                         }
                     }

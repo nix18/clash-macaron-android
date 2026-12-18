@@ -332,6 +332,23 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 		return
 	}
 
+	// Authenticated internal ring-buffer endpoint so UI always recovers kernel logs
+	// generated while backgrounded or closed (Mihomo's /logs WS has no history buffer).
+	reqPath := parts[1]
+	if qIdx := strings.IndexByte(reqPath, '?'); qIdx >= 0 {
+		reqPath = reqPath[:qIdx]
+	}
+	if parts[0] == "GET" && reqPath == "/cm-logs" {
+		body := globalLogRing.MarshalSnapshotJSON()
+		resp := fmt.Sprintf(
+			"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+			len(body),
+		)
+		_, _ = io.WriteString(clientConn, resp)
+		_, _ = clientConn.Write(body)
+		return
+	}
+
 	// Clear the header read deadline so streaming endpoints (/logs, /traffic,
 	// /connections, WebSockets) stay open indefinitely.
 	_ = clientConn.SetReadDeadline(time.Time{})

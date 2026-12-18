@@ -224,33 +224,24 @@ pub fn fuzzy_matches(query: &str, candidate: &str) -> bool {
     fuzzy_score(query, candidate).is_some()
 }
 
-/// Filters and ranks proxy nodes matching `query` across display name, raw name, ISO badge, and type.
+/// Filters proxy nodes matching `query` across display name, raw name, ISO badge, and type
+/// while preserving the original top-to-bottom order from the profile/group.
 pub fn filter_proxy_nodes<'a>(nodes: &'a [ProxyNodeView], query: &str) -> Vec<&'a ProxyNodeView> {
     if query.trim().is_empty() {
         return nodes.iter().collect();
     }
-    let mut scored: Vec<(i32, usize, &'a ProxyNodeView)> = nodes
+    nodes
         .iter()
-        .enumerate()
-        .filter_map(|(idx, node)| {
-            let mut best = fuzzy_score(query, &node.display_name);
-            if let Some(raw_score) = fuzzy_score(query, &node.name) {
-                best = Some(best.map_or(raw_score, |cur| cur.max(raw_score)));
-            }
-            if let Some(ref iso) = node.region_badge {
-                if let Some(iso_score) = fuzzy_score(query, iso) {
-                    best = Some(best.map_or(iso_score, |cur| cur.max(iso_score)));
-                }
-            }
-            if let Some(type_score) = fuzzy_score(query, &node.proxy_type) {
-                let weighted = type_score - 100;
-                best = Some(best.map_or(weighted, |cur| cur.max(weighted)));
-            }
-            best.map(|s| (s, idx, node))
+        .filter(|node| {
+            fuzzy_score(query, &node.display_name).is_some()
+                || fuzzy_score(query, &node.name).is_some()
+                || node
+                    .region_badge
+                    .as_deref()
+                    .is_some_and(|iso| fuzzy_score(query, iso).is_some())
+                || fuzzy_score(query, &node.proxy_type).is_some()
         })
-        .collect();
-    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-    scored.into_iter().map(|(_, _, n)| n).collect()
+        .collect()
 }
 
 /// Filters and ranks routing rules matching `query` across type, payload, and target proxy.
@@ -331,6 +322,20 @@ mod tests {
         let sub = filter_proxy_nodes(&nodes, "la02");
         assert_eq!(sub.len(), 1);
         assert!(sub[0].name.contains("Los Angeles"));
+    }
+
+    #[test]
+    fn filter_proxy_nodes_preserves_top_to_bottom_order() {
+        let nodes = vec![
+            ProxyNodeView::new("🇭🇰 香港 IEPL 专线 01", "Shadowsocks"),
+            ProxyNodeView::new("🇯🇵 Tokyo 01", "Trojan"),
+            ProxyNodeView::new("🇭🇰 香港", "Shadowsocks"),
+            ProxyNodeView::new("🇭🇰 香港 02", "Vless"),
+        ];
+
+        let hits = filter_proxy_nodes(&nodes, "香港");
+        let names: Vec<&str> = hits.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["🇭🇰 香港 IEPL 专线 01", "🇭🇰 香港", "🇭🇰 香港 02"]);
     }
 
     #[test]

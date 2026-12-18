@@ -1,9 +1,10 @@
 pub use crate::ipc_parse::{
-    parse_connections_bytes, parse_log_frame, parse_memory_frame, parse_proxies_bytes,
-    parse_rules_bytes, push_log_entry_bounded, push_traffic_point_bounded, ConnectionTracker,
+    parse_buffered_logs_bytes, parse_connections_bytes, parse_log_frame, parse_memory_frame,
+    parse_proxies_bytes, parse_rules_bytes, push_log_entry_bounded, push_traffic_point_bounded,
+    ConnectionTracker,
 };
 use anyhow::{Context, Result};
-use cm_types::{ConnectionView, OutboundMode, ProxyGroupView, RuleView};
+use cm_types::{ConnectionView, LogEntry, OutboundMode, ProxyGroupView, RuleView};
 use futures_util::StreamExt;
 #[cfg(any(unix, test))]
 use http_body_util::{BodyExt, Full};
@@ -428,6 +429,13 @@ impl MihomoClient {
         self.request_bytes(Method::DELETE, "/connections", None, Duration::from_secs(8))
             .await?;
         Ok(())
+    }
+
+    pub async fn get_buffered_logs(&self) -> Result<(u64, Vec<LogEntry>)> {
+        let bytes = self
+            .request_bytes(Method::GET, "/cm-logs", None, Duration::from_secs(4))
+            .await?;
+        parse_buffered_logs_bytes(&bytes)
     }
 
     /// Consumes a live Mihomo WebSocket telemetry stream (`/traffic`, `/memory`, `/logs`)

@@ -34,6 +34,15 @@ object ClashCoreBridge {
     external fun nativeUpdateDns(dnsCsv: String)
 
     @JvmStatic
+    external fun nativeGetTrafficStats(): LongArray?
+
+    @JvmStatic
+    external fun nativeGetMode(): String
+
+    @JvmStatic
+    external fun nativeSetMode(mode: String): String
+
+    @JvmStatic
     external fun nativeForceGc()
 
     @JvmStatic

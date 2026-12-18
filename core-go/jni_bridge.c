@@ -517,6 +517,58 @@ Java_io_github_nix18_clashmacaron_vpn_ClashCoreBridge_nativeUpdateDns(
     free(cDns);
 }
 
+JNIEXPORT jlongArray JNICALL
+Java_io_github_nix18_clashmacaron_vpn_ClashCoreBridge_nativeGetTrafficStats(
+    JNIEnv *env,
+    jclass cls
+) {
+    (void)cls;
+    int64_t up_now = 0;
+    int64_t down_now = 0;
+    int64_t up_total = 0;
+    int64_t down_total = 0;
+    goGetTrafficStats(&up_now, &down_now, &up_total, &down_total);
+
+    jlongArray arr = (*env)->NewLongArray(env, 4);
+    if (arr == NULL) {
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+        }
+        return NULL;
+    }
+    jlong values[4] = {
+        (jlong)up_now,
+        (jlong)down_now,
+        (jlong)up_total,
+        (jlong)down_total
+    };
+    (*env)->SetLongArrayRegion(env, arr, 0, 4, values);
+    return arr;
+}
+
+JNIEXPORT jstring JNICALL
+Java_io_github_nix18_clashmacaron_vpn_ClashCoreBridge_nativeGetMode(
+    JNIEnv *env,
+    jclass cls
+) {
+    (void)cls;
+    char *mode = goGetMode();
+    return utf8_to_jstring_and_free(env, mode);
+}
+
+JNIEXPORT jstring JNICALL
+Java_io_github_nix18_clashmacaron_vpn_ClashCoreBridge_nativeSetMode(
+    JNIEnv *env,
+    jclass cls,
+    jstring mode
+) {
+    (void)cls;
+    char *cMode = jstring_to_utf8_alloc(env, mode, 0);
+    char *err = goSetMode(cstr_or_empty(cMode));
+    free(cMode);
+    return utf8_to_jstring_and_free(env, err);
+}
+
 JNIEXPORT void JNICALL
 Java_io_github_nix18_clashmacaron_vpn_ClashCoreBridge_nativeForceGc(
     JNIEnv *env,

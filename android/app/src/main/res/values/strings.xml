@@ -7,4 +7,10 @@
     <string name="vpn_status_connected">Connected</string>
     <string name="vpn_status_stopped">Disconnected</string>
     <string name="vpn_action_stop">Stop</string>
+    <string name="vpn_mode_rule">Rule</string>
+    <string name="vpn_mode_global">Global</string>
+    <string name="vpn_mode_direct">Direct</string>
+    <string name="vpn_notif_title_fmt">Clash Macaron · %1$s</string>
+    <string name="vpn_notif_speed_fmt">↓ %1$s   ↑ %2$s</string>
+    <string name="vpn_notif_total_fmt">↓ %1$s · ↑ %2$s</string>
 </resources>

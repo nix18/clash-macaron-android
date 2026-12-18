@@ -505,4 +505,39 @@ func TestAuthUdsGateway(t *testing.T) {
 			}
 		}
 	})
+
+	// 13. /cm-logs requires Bearer auth and returns ring-buffered kernel logs.
+	t.Run("cm_logs_ring_buffer_requires_auth_and_returns_entries", func(t *testing.T) {
+		globalLogRing.Reset()
+		globalLogRing.Push("info", "Mihomo core booted")
+		globalLogRing.Push("warning", "[TCP] example.com -> Proxy")
+
+		unauthResp, err := newClient().Get("http://localhost/cm-logs")
+		if err != nil {
+			t.Fatalf("unauth /cm-logs request failed: %v", err)
+		}
+		_ = unauthResp.Body.Close()
+		if unauthResp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauth /cm-logs, got %d", unauthResp.StatusCode)
+		}
+
+		req, err := http.NewRequest(http.MethodGet, "http://localhost/cm-logs", nil)
+		if err != nil {
+			t.Fatalf("NewRequest failed: %v", err)
+		}
+		req.Header.Set("Authorization", "Bearer "+testSecret)
+		resp, err := newClient().Do(req)
+		if err != nil {
+			t.Fatalf("auth /cm-logs request failed: %v", err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 for /cm-logs, got %d (body=%q)", resp.StatusCode, string(body))
+		}
+		text := string(body)
+		if !strings.Contains(text, "Mihomo core booted") || !strings.Contains(text, "example.com -> Proxy") {
+			t.Fatalf("unexpected /cm-logs payload: %s", text)
+		}
+	})
 }

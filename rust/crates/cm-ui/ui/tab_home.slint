@@ -80,6 +80,7 @@ export component TabHome inherits Rectangle {
                 min-height: 104px;
                 border-radius: 20px;
                 border-width: 1.5px;
+                clip: true;
                 background: root.vpn-state == 2 ? Theme.mint-bg
                     : root.vpn-state == 1 ? Theme.peach-bg
                     : root.vpn-state == 3 ? Theme.sakura-bg
@@ -125,6 +126,7 @@ export component TabHome inherits Rectangle {
 
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         alignment: center;
                         spacing: 4px;
 
@@ -133,6 +135,7 @@ export component TabHome inherits Rectangle {
                             alignment: start;
 
                             Text {
+                                min-width: 0px;
                                 text: root.vpn-state == 2 ? I18n.vpn-running
                                     : root.vpn-state == 1 ? I18n.vpn-connecting
                                     : root.vpn-state == 3 ? I18n.vpn-error
@@ -144,6 +147,7 @@ export component TabHome inherits Rectangle {
                                     : root.vpn-state == 3 ? Theme.sakura-fg
                                     : Theme.lavender-fg;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
 
                             if (root.vpn-state == 2) : MacaronBadge {
@@ -153,6 +157,7 @@ export component TabHome inherits Rectangle {
                         }
 
                         Text {
+                            min-width: 0px;
                             text: root.vpn-state == 3 && root.vpn-error-text != ""
                                 ? root.vpn-error-text
                                 : root.vpn-state == 2
@@ -168,11 +173,13 @@ export component TabHome inherits Rectangle {
                             alignment: start;
 
                             MacaronBadge {
+                                max-width: root.core-version != "" ? 146px : 236px;
                                 text: root.active-profile-name != "" ? root.active-profile-name : I18n.no-profile;
                                 hue: root.active-profile-name != "" ? 4 : 5;
                             }
 
                             if (root.core-version != "") : MacaronBadge {
+                                max-width: 118px;
                                 text: "Mihomo " + root.core-version;
                                 hue: 1;
                             }
@@ -199,9 +206,11 @@ export component TabHome inherits Rectangle {
 
                         btn-mode-rule := Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: Theme.tap-min;
                             border-radius: Theme.radius-pill;
                             border-width: 1.5px;
+                            clip: true;
                             background: root.outbound-mode == 0 ? Theme.sky-bg : Theme.bg-bar;
                             border-color: root.outbound-mode == 0 ? Theme.sky-border : Theme.border-subtle;
                             opacity: rule-ta.pressed ? 0.84 : 1.0;
@@ -223,14 +232,17 @@ export component TabHome inherits Rectangle {
                                 color: root.outbound-mode == 0 ? Theme.sky-fg : Theme.text-secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
 
                         btn-mode-global := Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: Theme.tap-min;
                             border-radius: Theme.radius-pill;
                             border-width: 1.5px;
+                            clip: true;
                             background: root.outbound-mode == 1 ? Theme.lavender-bg : Theme.bg-bar;
                             border-color: root.outbound-mode == 1 ? Theme.lavender-border : Theme.border-subtle;
                             opacity: global-ta.pressed ? 0.84 : 1.0;
@@ -252,14 +264,17 @@ export component TabHome inherits Rectangle {
                                 color: root.outbound-mode == 1 ? Theme.lavender-fg : Theme.text-secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
 
                         btn-mode-direct := Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: Theme.tap-min;
                             border-radius: Theme.radius-pill;
                             border-width: 1.5px;
+                            clip: true;
                             background: root.outbound-mode == 2 ? Theme.peach-bg : Theme.bg-bar;
                             border-color: root.outbound-mode == 2 ? Theme.peach-border : Theme.border-subtle;
                             opacity: direct-ta.pressed ? 0.84 : 1.0;
@@ -281,6 +296,7 @@ export component TabHome inherits Rectangle {
                                 color: root.outbound-mode == 2 ? Theme.peach-fg : Theme.text-secondary;
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
                     }
@@ -330,11 +346,13 @@ export component TabHome inherits Rectangle {
                         // Download Sky tile
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: 62px;
                             border-radius: Theme.radius-pill;
                             background: Theme.sky-bg;
                             border-width: 1px;
                             border-color: Theme.sky-border;
+                            clip: true;
 
                             VerticalLayout {
                                 padding: 10px;
@@ -347,14 +365,17 @@ export component TabHome inherits Rectangle {
                                         color: Theme.sky-fg;
                                     }
                                     Text {
+                                        min-width: 0px;
                                         text: I18n.label-download;
                                         font-size: 11px;
                                         font-weight: 600;
                                         color: Theme.sky-fg;
+                                        overflow: elide;
                                     }
                                 }
 
                                 Text {
+                                    min-width: 0px;
                                     text: root.down-speed-text;
                                     font-size: 16px;
                                     font-weight: 700;
@@ -367,11 +388,13 @@ export component TabHome inherits Rectangle {
                         // Upload Mint tile
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: 62px;
                             border-radius: Theme.radius-pill;
                             background: Theme.mint-bg;
                             border-width: 1px;
                             border-color: Theme.mint-border;
+                            clip: true;
 
                             VerticalLayout {
                                 padding: 10px;
@@ -384,14 +407,17 @@ export component TabHome inherits Rectangle {
                                         color: Theme.mint-fg;
                                     }
                                     Text {
+                                        min-width: 0px;
                                         text: I18n.label-upload;
                                         font-size: 11px;
                                         font-weight: 600;
                                         color: Theme.mint-fg;
+                                        overflow: elide;
                                     }
                                 }
 
                                 Text {
+                                    min-width: 0px;
                                     text: root.up-speed-text;
                                     font-size: 16px;
                                     font-weight: 700;
@@ -407,11 +433,13 @@ export component TabHome inherits Rectangle {
 
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             height: 40px;
                             border-radius: 10px;
                             background: Theme.bg-bar;
                             border-width: 1px;
                             border-color: Theme.border-subtle;
+                            clip: true;
 
                             HorizontalLayout {
                                 padding-left: 10px;
@@ -419,13 +447,16 @@ export component TabHome inherits Rectangle {
                                 spacing: 6px;
                                 Text {
                                     horizontal-stretch: 0;
+                                    min-width: 0px;
                                     text: I18n.label-core-ram;
                                     font-size: 12px;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
+                                    overflow: elide;
                                 }
                                 Text {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     text: root.core-ram-text;
                                     font-size: 13px;
                                     font-weight: 700;
@@ -439,11 +470,13 @@ export component TabHome inherits Rectangle {
 
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             height: 40px;
                             border-radius: 10px;
                             background: Theme.bg-bar;
                             border-width: 1px;
                             border-color: Theme.border-subtle;
+                            clip: true;
 
                             HorizontalLayout {
                                 padding-left: 10px;
@@ -451,13 +484,16 @@ export component TabHome inherits Rectangle {
                                 spacing: 6px;
                                 Text {
                                     horizontal-stretch: 0;
+                                    min-width: 0px;
                                     text: I18n.label-connections;
                                     font-size: 12px;
                                     color: Theme.text-muted;
                                     vertical-alignment: center;
+                                    overflow: elide;
                                 }
                                 Text {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     text: "" + root.active-connection-count;
                                     font-size: 13px;
                                     font-weight: 700;
@@ -480,7 +516,10 @@ export component TabHome inherits Rectangle {
 
                     HorizontalLayout {
                         alignment: space-between;
+                        spacing: 8px;
                         HorizontalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
                             spacing: 6px;
                             VerticalLayout {
                                 alignment: center;
@@ -490,15 +529,18 @@ export component TabHome inherits Rectangle {
                                 }
                             }
                             Text {
+                                min-width: 0px;
                                 text: I18n.active-outbound-title;
                                 font-size: 12.5px;
                                 font-weight: 600;
                                 color: Theme.text-secondary;
                                 vertical-alignment: center;
+                                overflow: elide;
                             }
                         }
 
                         if (root.primary-group-name != "") : MacaronBadge {
+                            max-width: 156px;
                             text: root.primary-group-name;
                             hue: 4;
                         }
@@ -517,11 +559,13 @@ export component TabHome inherits Rectangle {
 
                         Rectangle {
                             horizontal-stretch: 1;
+                            min-width: 0px;
                             min-height: 48px;
                             border-radius: Theme.radius-pill;
                             background: Theme.bg-card-selected;
                             border-width: 1px;
                             border-color: Theme.mint-border;
+                            clip: true;
 
                             TouchArea {
                                 clicked => { root.open-proxies-tab(); }
@@ -535,14 +579,31 @@ export component TabHome inherits Rectangle {
 
                                 if (root.primary-exit-region != "") : VerticalLayout {
                                     alignment: center;
-                                    MacaronBadge {
-                                        text: root.primary-exit-region;
-                                        hue: 1;
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 24px;
+                                        border-radius: 7px;
+                                        background: Theme.sky-bg;
+                                        border-width: 1px;
+                                        border-color: Theme.sky-border;
+                                        clip: true;
+
+                                        Text {
+                                            width: 100%;
+                                            height: 100%;
+                                            text: root.primary-exit-region;
+                                            font-size: 11px;
+                                            font-weight: 700;
+                                            color: Theme.sky-fg;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
 
                                 Text {
                                     horizontal-stretch: 1;
+                                    min-width: 0px;
                                     text: root.primary-exit-name;
                                     font-size: 13.5px;
                                     font-weight: 600;
@@ -553,15 +614,33 @@ export component TabHome inherits Rectangle {
 
                                 VerticalLayout {
                                     alignment: center;
-                                    MacaronBadge {
-                                        text: root.primary-exit-delay-text;
-                                        hue: Theme.delay-hue(root.primary-exit-delay-tier);
+                                    Rectangle {
+                                        width: 60px;
+                                        height: 24px;
+                                        border-radius: 8px;
+                                        background: Theme.hue-bg(Theme.delay-hue(root.primary-exit-delay-tier));
+                                        border-width: 1px;
+                                        border-color: Theme.hue-border(Theme.delay-hue(root.primary-exit-delay-tier));
+                                        clip: true;
+
+                                        Text {
+                                            width: 100%;
+                                            height: 100%;
+                                            text: root.primary-exit-delay-text;
+                                            font-size: 11px;
+                                            font-weight: 600;
+                                            color: Theme.hue-fg(Theme.delay-hue(root.primary-exit-delay-tier));
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
                                     }
                                 }
                             }
                         }
 
                         MacaronButton {
+                            horizontal-stretch: 0;
                             text: I18n.auto-best;
                             style: 4;
                             acc-label: "btn-auto-best";

@@ -7,4 +7,10 @@
     <string name="vpn_status_connected">已连接</string>
     <string name="vpn_status_stopped">未连接</string>
     <string name="vpn_action_stop">断开</string>
+    <string name="vpn_mode_rule">规则</string>
+    <string name="vpn_mode_global">全局</string>
+    <string name="vpn_mode_direct">直连</string>
+    <string name="vpn_notif_title_fmt">Clash Macaron · %1$s</string>
+    <string name="vpn_notif_speed_fmt">↓ %1$s   ↑ %2$s</string>
+    <string name="vpn_notif_total_fmt">↓ %1$s · ↑ %2$s</string>
 </resources>

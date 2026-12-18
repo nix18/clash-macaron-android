@@ -17,6 +17,14 @@ impl OutboundMode {
             Self::Direct => "direct",
         }
     }
+
+    pub fn parse_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "global" => Self::Global,
+            "direct" => Self::Direct,
+            _ => Self::Rule,
+        }
+    }
 }
 
 impl Serialize for OutboundMode {

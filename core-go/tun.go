@@ -62,7 +62,9 @@ func buildTunOptions(stack, gateway, dns string) (LC.Tun, error) {
 			continue
 		}
 		candidate := raw
-		if _, err := netip.ParseAddrPort(candidate); err != nil {
+		if strings.EqualFold(candidate, "any") || strings.EqualFold(candidate, "any:53") {
+			candidate = "0.0.0.0:53"
+		} else if _, err := netip.ParseAddrPort(candidate); err != nil {
 			candidate = net.JoinHostPort(raw, "53")
 			if _, err2 := netip.ParseAddrPort(candidate); err2 != nil {
 				return LC.Tun{}, fmt.Errorf("invalid tun dns address %q: %w", raw, err2)

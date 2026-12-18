@@ -187,6 +187,52 @@ fn sort_nodes(nodes: &mut Vec<&ProxyNodeView>, sort_mode: i32) {
     }
 }
 
+fn node_leading_badge(node: &ProxyNodeView) -> String {
+    if let Some(ref iso) = node.region_badge {
+        let trimmed = iso.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if node.name.eq_ignore_ascii_case("DIRECT") {
+        return "DR".to_string();
+    }
+    if node.name.eq_ignore_ascii_case("REJECT") || node.name.eq_ignore_ascii_case("REJECT-DROP") {
+        return "RJ".to_string();
+    }
+    let lower = node.proxy_type.trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "direct" => "DR".to_string(),
+        "reject" | "rejectdrop" | "reject-drop" => "RJ".to_string(),
+        "selector" | "select" | "urltest" | "url-test" | "fallback" | "loadbalance"
+        | "load-balance" => "GP".to_string(),
+        "shadowsocks" | "ss" => "SS".to_string(),
+        "shadowsocksr" | "ssr" => "SR".to_string(),
+        "vmess" => "VM".to_string(),
+        "vless" => "VL".to_string(),
+        "trojan" => "TR".to_string(),
+        "hysteria" | "hysteria2" | "hy2" => "HY".to_string(),
+        "tuic" => "TU".to_string(),
+        "wireguard" | "wg" => "WG".to_string(),
+        "anytls" => "AT".to_string(),
+        "socks5" | "http" | "proxy" => "PX".to_string(),
+        _ => {
+            let code: String = node
+                .proxy_type
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(2)
+                .collect::<String>()
+                .to_ascii_uppercase();
+            if code.is_empty() {
+                "ND".to_string()
+            } else {
+                code
+            }
+        }
+    }
+}
+
 fn build_proxy_rows(snap: &UiSnapshot, st: &UiLocalState) -> Vec<ProxyRowItem> {
     let mut rows = Vec::new();
     let search = st.proxy_search.trim();
@@ -257,7 +303,7 @@ fn build_proxy_rows(snap: &UiSnapshot, st: &UiLocalState) -> Vec<ProxyRowItem> {
                     group_node_count: 0,
                     node_name: SharedString::from(&node.name),
                     node_display_name: SharedString::from(&node.display_name),
-                    region_badge: SharedString::from(node.region_badge.as_deref().unwrap_or("")),
+                    region_badge: SharedString::from(node_leading_badge(node)),
                     protocol_tag: SharedString::from(&node.proxy_type),
                     udp: node.udp,
                     delay_text: SharedString::from(delay_text),
@@ -1001,11 +1047,8 @@ pub fn wire_callbacks(
 
     {
         let platform = Arc::clone(&platform);
-        let ctrl = Arc::clone(&controller);
         window.on_open_per_app_picker(move || {
-            if ctrl.snapshot_clone().installed_apps.is_empty() {
-                platform.load_installed_apps();
-            }
+            platform.load_installed_apps();
         });
     }
 
@@ -1225,6 +1268,13 @@ pub fn wire_callbacks(
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&controller);
+        window.on_refresh_diagnostics(move || {
+            ctrl.dispatch(CoreCommand::RefreshAll);
         });
     }
 }

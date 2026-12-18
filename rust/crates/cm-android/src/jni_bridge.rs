@@ -9,7 +9,7 @@ use cm_core::VpnBackend;
 use cm_types::UiSnapshot;
 use cm_ui::PlatformActions;
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
-use jni::sys::{jboolean, jint, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::{JNIEnv, JavaVM};
 use parking_lot::{Mutex, RwLock};
 use std::path::{Path, PathBuf};
@@ -181,6 +181,12 @@ impl AndroidBridge {
 
     pub fn request_stop_vpn(&self) -> Result<()> {
         self.call_void_no_args("requestStopVpn")
+    }
+
+    pub fn request_vpn_state_sync(&self) {
+        if let Err(err) = self.call_void_no_args("requestVpnStateSync") {
+            tracing::warn!(%err, "requestVpnStateSync failed");
+        }
     }
 
     pub fn read_clipboard_text(&self) -> Option<String> {
@@ -386,15 +392,20 @@ pub extern "system" fn Java_io_github_nix18_clashmacaron_NativeBridge_nativeOnVp
     status_message: JString<'local>,
     socket_path: JString<'local>,
     secret: JString<'local>,
+    mode: JString<'local>,
+    started_at_ms: jlong,
 ) {
     let status_message = read_jstring(&mut env, &status_message);
     let socket_path = read_jstring(&mut env, &socket_path);
     let secret = read_jstring(&mut env, &secret);
+    let mode = read_jstring(&mut env, &mode);
     global_event_hub().send(PlatformEvent::VpnStateChanged {
         running: running != 0,
         status_message,
         socket_path,
         secret,
+        mode,
+        started_at_ms,
     });
 }
 

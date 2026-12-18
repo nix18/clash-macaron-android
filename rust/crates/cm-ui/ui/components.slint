@@ -10,6 +10,7 @@ export component MacaronCard inherits Rectangle {
     background: selected ? Theme.bg-card-selected : Theme.bg-card;
     border-width: 1px;
     border-color: selected ? Theme.mint-border : Theme.border-subtle;
+    clip: true;
 }
 
 export component MacaronBadge inherits Rectangle {
@@ -18,22 +19,26 @@ export component MacaronBadge inherits Rectangle {
     in property <length> font-size: 11px;
 
     height: 24px;
+    min-width: 0px;
     border-radius: 8px;
     background: Theme.hue-bg(hue);
     border-width: 1px;
     border-color: Theme.hue-border(hue);
     horizontal-stretch: 0;
+    clip: true;
 
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
         alignment: center;
         Text {
+            min-width: 0px;
             text: root.text;
             font-size: root.font-size;
             font-weight: 600;
             color: Theme.hue-fg(root.hue);
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 }

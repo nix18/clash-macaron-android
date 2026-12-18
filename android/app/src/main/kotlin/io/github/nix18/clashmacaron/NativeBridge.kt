@@ -11,6 +11,8 @@ object NativeBridge {
         statusMessage: String,
         socketPath: String,
         secret: String,
+        mode: String,
+        startedAtMs: Long,
     )
 
     @JvmStatic

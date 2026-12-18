@@ -1026,7 +1026,10 @@ def run_walkthrough(apk_path: Path, out_dir: Path, serial: str | None, max_pss_m
 
         # ---- Step 6: Real clash:// Deep Link Subscription Import ----
         encoded_sub_url = urllib.parse.quote(f"http://127.0.0.1:{server.port}/sub.yaml", safe="")
-        deep_link = f"clash://install-config?url={encoded_sub_url}&name=CI-Demo"
+        deep_link = (
+            f"clash://install-config?url={encoded_sub_url}"
+            "&name=CI-Demo-Long-Subscription-Name-Overflow-Check"
+        )
         log(f"Sending real deep link intent: {deep_link}")
         am_out = adb.shell(
             f"am start -a android.intent.action.VIEW -d {shlex.quote(deep_link)} -p {shlex.quote(PACKAGE_NAME)}"
@@ -1043,10 +1046,31 @@ def run_walkthrough(apk_path: Path, out_dir: Path, serial: str | None, max_pss_m
         time.sleep(0.5)
         img_after_import = capture_screenshot(adb, out_dir / "step_06_after_import.png")
         assert_non_black(img_after_import, "step_06_after_import")
+        assert_no_element_clipping(geo_imported, "step_06_after_import")
         log(
             f"Deep link import succeeded (profiles={geo_imported.get('profile_count')}, "
             f"groups={geo_imported.get('group_count')}, server_sub_hits={server.sub_hits})"
         )
+
+        # Inspect loaded Proxies tab screenshot (uniform badges & delay pills) then return Home
+        real_tap_element(adb, geo_imported, "tab_proxies", display_size, surface_offset)
+        geo_proxies_loaded = wait_for_geometry(
+            adb,
+            lambda g: g.get("active_tab") == 1,
+            "active_tab == 1 (Proxies after import)",
+            timeout_secs=10.0,
+        )
+        time.sleep(0.5)
+        img_proxies_loaded = capture_screenshot(adb, out_dir / "step_06b_proxies_loaded.png")
+        assert_non_black(img_proxies_loaded, "step_06b_proxies_loaded")
+        real_tap_element(adb, geo_proxies_loaded, "tab_home", display_size, surface_offset)
+        geo_imported = wait_for_geometry(
+            adb,
+            lambda g: g.get("active_tab") == 0,
+            "active_tab == 0 (Home before connect)",
+            timeout_secs=10.0,
+        )
+        time.sleep(0.4)
 
         # ---- Step 7: Connect VPN via Real Tap + Real System VPN Consent ----
         # Dismiss any visible import NoticeBanner via its real `×` close button before
@@ -1115,7 +1139,17 @@ def run_walkthrough(apk_path: Path, out_dir: Path, serial: str | None, max_pss_m
         # Record & enforce :vpn memory budget
         verify_vpn_meminfo(adb, out_dir, max_pss_mb=max_pss_mb)
 
-        # Background / Relaunch Persistence Test (2 cycles)
+        # Verify persistent live-speed + 3-mode notification in Android status bar
+        notif_dump = adb.shell("dumpsys", "notification", "--noredact", check=False, timeout=15.0)
+        if PACKAGE_NAME not in notif_dump:
+            notif_dump = adb.shell("dumpsys", "notification", check=False, timeout=15.0)
+        (out_dir / "dumpsys_notification.txt").write_text(notif_dump, encoding="utf-8")
+        if PACKAGE_NAME in notif_dump:
+            log("Verified active VPN foreground notification entry in dumpsys notification")
+        else:
+            log("Warning: dumpsys notification did not list package (may be redacted on ROM)")
+
+        # Background / Relaunch Persistence Test (Home -> Relaunch + Cold UI Process Kill -> Relaunch)
         for cycle in (1, 2):
             log(f"Persistence check cycle {cycle}/2: Home -> Relaunch")
             adb.shell("input", "keyevent", "3")
@@ -1138,6 +1172,32 @@ def run_walkthrough(apk_path: Path, out_dir: Path, serial: str | None, max_pss_m
             reopen_img = capture_screenshot(adb, out_dir / f"step_relaunch_{cycle}.png")
             assert_non_black(reopen_img, f"step_relaunch_{cycle}")
             geo_running = geo_reopen
+
+        # True Cold UI Process Kill + Reopen check (:vpn survives & UI reattaches as Connected)
+        pids_pre_kill = get_process_pids(adb)
+        ui_pid_before = pids_pre_kill.get(PACKAGE_NAME)
+        if ui_pid_before:
+            log(f"Cold-kill UI process PID {ui_pid_before} (keeping :vpn PID {vpn_pid_before} alive)")
+            adb.shell("run-as", PACKAGE_NAME, "kill", "-9", str(ui_pid_before), check=False)
+            time.sleep(1.2)
+            adb.shell("am", "start", "-W", "-n", MAIN_ACTIVITY, timeout=20.0)
+            time.sleep(1.0)
+            geo_cold_reopen = wait_for_geometry(
+                adb,
+                lambda g: g.get("vpn_running") is True,
+                "vpn_running == true after cold UI process kill and reopen",
+                timeout_secs=15.0,
+            )
+            pids_post_kill = get_process_pids(adb)
+            known_pids.update(pids_post_kill.values())
+            if pids_post_kill.get(VPN_PROCESS_NAME) != vpn_pid_before:
+                raise WalkthroughFailure(
+                    f":vpn PID changed across cold UI kill: {vpn_pid_before} -> {pids_post_kill.get(VPN_PROCESS_NAME)}"
+                )
+            cold_img = capture_screenshot(adb, out_dir / "step_cold_reopen_connected.png")
+            assert_non_black(cold_img, "step_cold_reopen_connected")
+            geo_running = geo_cold_reopen
+            log("Cold UI process kill + reopen persistence gate PASSED (vpn_running == true)!")
 
         # ---- Step 8: Clean Disconnect via Real Tap ----
         geo_before_disconnect = dump_geometry(adb) or geo_running

@@ -145,6 +145,7 @@ export component MainWindow inherits Window {
     callback close-connection(string);
     callback close-all-connections();
     callback set-log-filter(int);
+    callback refresh-diagnostics();
 
     // Safe area + IME virtual keyboard geometry
     property <length> kb-bottom-inset:
@@ -265,10 +266,12 @@ export component MainWindow inherits Window {
 
                     VerticalLayout {
                         horizontal-stretch: 1;
+                        min-width: 0px;
                         alignment: center;
                         spacing: 2px;
 
                         Text {
+                            min-width: 0px;
                             text: "Clash Macaron Android";
                             font-size: 15px;
                             font-weight: 700;
@@ -280,6 +283,7 @@ export component MainWindow inherits Window {
                             spacing: 6px;
                             alignment: start;
                             Text {
+                                min-width: 0px;
                                 text: root.active-profile-name != "" ? root.active-profile-name : I18n.no-profile;
                                 font-size: 11px;
                                 color: Theme.text-muted;
@@ -417,7 +421,10 @@ export component MainWindow inherits Window {
                     primary-exit-delay-tier: root.primary-exit-delay-tier;
                     toggle-vpn => { root.toggle-vpn(); }
                     select-mode(m) => { root.select-mode(m); }
-                    open-diagnostics => { root.diagnostics-overlay-open = true; }
+                    open-diagnostics => {
+                        root.diagnostics-overlay-open = true;
+                        root.refresh-diagnostics();
+                    }
                     auto-select-best(g) => { root.auto-select-best(g); }
                     open-proxies-tab => { root.active-tab = 1; }
                 }
@@ -505,7 +512,10 @@ export component MainWindow inherits Window {
                     set-theme-mode(m) => { root.set-theme-mode(m); }
                     set-language(l) => { root.set-language(l); }
                     set-reduce-animations(v) => { root.set-reduce-animations(v); }
-                    open-diagnostics => { root.diagnostics-overlay-open = true; }
+                    open-diagnostics => {
+                        root.diagnostics-overlay-open = true;
+                        root.refresh-diagnostics();
+                    }
                 }
             }
 

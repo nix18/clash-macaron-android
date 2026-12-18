@@ -5,18 +5,22 @@ use crate::ipc::{generate_ipc_secret, DEFAULT_DELAY_CONCURRENCY};
 use crate::profile::{self, SubscriptionFetchParams};
 use crate::route_preview::{self, RoutePreviewContext};
 use anyhow::{Context, Result};
-use cm_types::{AppConfig, NoticeTone, OutboundMode, VpnRuntimeState};
+use cm_types::{AppConfig, NoticeTone, OutboundMode, ProxyGroupView, VpnRuntimeState};
 use std::collections::HashMap;
 use std::fs;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
 const DELAY_COALESCE_INTERVAL: Duration = Duration::from_millis(200);
 
 pub(crate) async fn handle_start_vpn(shared: &SharedState) {
     let secret = generate_ipc_secret();
     *shared.ipc_secret.write() = Some(secret.clone());
+    shared
+        .pending_apply_saved_selections
+        .store(true, Ordering::Release);
     shared.snapshot.write().vpn_state = VpnRuntimeState::Connecting;
     shared.notify_ui();
 
@@ -92,7 +96,12 @@ pub(crate) async fn handle_select_proxy(shared: &SharedState, group: &str, node:
             shared.post_notice(NoticeTone::Error, format!("Select proxy failed: {err}"), 4);
             return;
         }
+    } else {
+        shared
+            .pending_apply_saved_selections
+            .store(true, Ordering::Release);
     }
+    shared.record_selected_node(group, node);
     {
         let mut snap = shared.snapshot.write();
         let groups = Arc::make_mut(&mut snap.groups);
@@ -104,17 +113,83 @@ pub(crate) async fn handle_select_proxy(shared: &SharedState, group: &str, node:
     shared.notify_ui();
 }
 
+fn parse_default_direct_target(test_url: &str) -> (String, u16) {
+    if let Ok(parsed) = url::Url::parse(test_url.trim()) {
+        if let Some(host) = parsed.host_str() {
+            let port = parsed.port_or_known_default().unwrap_or(80);
+            return (host.to_string(), port);
+        }
+    }
+    ("www.gstatic.com".to_string(), 443)
+}
+
+fn resolve_offline_target(
+    node_name: &str,
+    endpoints: &HashMap<String, (String, u16)>,
+    groups: &[ProxyGroupView],
+    direct_target: &(String, u16),
+    depth: usize,
+) -> Option<(String, u16)> {
+    if depth > 4 {
+        return None;
+    }
+    if let Some(ep) = endpoints.get(node_name) {
+        return Some(ep.clone());
+    }
+    if node_name.eq_ignore_ascii_case("DIRECT") {
+        return Some(direct_target.clone());
+    }
+    if node_name.eq_ignore_ascii_case("REJECT") || node_name.eq_ignore_ascii_case("REJECT-DROP") {
+        return None;
+    }
+    if let Some(sub_group) = groups.iter().find(|g| g.name == node_name) {
+        if !sub_group.now.is_empty() && sub_group.now != node_name {
+            if let Some(ep) =
+                resolve_offline_target(&sub_group.now, endpoints, groups, direct_target, depth + 1)
+            {
+                return Some(ep);
+            }
+        }
+        for member in &sub_group.all {
+            if member.name == node_name {
+                continue;
+            }
+            if let Some(ep) =
+                resolve_offline_target(&member.name, endpoints, groups, direct_target, depth + 1)
+            {
+                return Some(ep);
+            }
+        }
+    }
+    None
+}
+
+async fn probe_tcp_delay_ms(host: &str, port: u16, timeout_ms: u32) -> Option<u32> {
+    let trimmed = host.trim();
+    if trimmed.is_empty() || port == 0 {
+        return None;
+    }
+    let safe_timeout = Duration::from_millis(u64::from(timeout_ms.clamp(500, 15_000)));
+    let started = Instant::now();
+    match tokio::time::timeout(
+        safe_timeout,
+        tokio::net::TcpStream::connect((trimmed, port)),
+    )
+    .await
+    {
+        Ok(Ok(_stream)) => Some((started.elapsed().as_millis() as u32).max(1)),
+        _ => None,
+    }
+}
+
 pub(crate) fn spawn_group_delay_test(
     shared: Arc<SharedState>,
     group_name: String,
     handle: &tokio::runtime::Handle,
 ) {
-    let Some(client) = shared.live_client() else {
-        shared.post_notice(NoticeTone::Info, "Connect VPN to test live node latency", 3);
-        return;
-    };
+    let live_client = shared.live_client();
 
-    let (nodes, test_url, timeout_ms) = {
+    let (nodes, groups_snapshot, test_url, timeout_ms) = {
         let snap = shared.snapshot.read();
         let nodes = snap
             .groups
@@ -124,6 +199,7 @@ pub(crate) fn spawn_group_delay_test(
             .unwrap_or_default();
         (
             nodes,
+            Arc::clone(&snap.groups),
             snap.app_config.delay_test_url.clone(),
             snap.app_config.delay_timeout_ms,
         )
@@ -131,6 +207,25 @@ pub(crate) fn spawn_group_delay_test(
     if nodes.is_empty() {
         return;
     }
+
+    let offline_targets: Option<HashMap<String, Option<(String, u16)>>> = if live_client.is_none() {
+        let endpoints = shared
+            .active_profile_raw_yaml()
+            .map(|raw| factory::extract_proxy_endpoints_from_yaml(&raw))
+            .unwrap_or_default();
+        let direct_target = parse_default_direct_target(&test_url);
+        let map = nodes
+            .iter()
+            .map(|name| {
+                let target =
+                    resolve_offline_target(name, &endpoints, &groups_snapshot, &direct_target, 0);
+                (name.clone(), target)
+            })
+            .collect();
+        Some(map)
+    } else {
+        None
+    };
 
     let total = nodes.len();
     {
@@ -147,18 +242,43 @@ pub(crate) fn spawn_group_delay_test(
 
     handle.spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel();
-        let probe_client = client.clone();
-        let producer = tokio::spawn(async move {
-            probe_client
-                .test_group_delays_stream(
-                    nodes,
-                    test_url,
-                    timeout_ms,
-                    DEFAULT_DELAY_CONCURRENCY,
-                    tx,
-                )
-                .await;
-        });
+        let producer = if let Some(probe_client) = live_client {
+            tokio::spawn(async move {
+                probe_client
+                    .test_group_delays_stream(
+                        nodes,
+                        test_url,
+                        timeout_ms,
+                        DEFAULT_DELAY_CONCURRENCY,
+                        tx,
+                    )
+                    .await;
+            })
+        } else {
+            let targets = offline_targets.unwrap_or_default();
+            tokio::spawn(async move {
+                let sem = Arc::new(Semaphore::new(DEFAULT_DELAY_CONCURRENCY.max(1)));
+                let mut tasks = Vec::with_capacity(nodes.len());
+                for node in nodes {
+                    let target = targets.get(&node).cloned().flatten();
+                    let sem_ref = Arc::clone(&sem);
+                    let tx_ref = tx.clone();
+                    tasks.push(tokio::spawn(async move {
+                        let Ok(_permit) = sem_ref.acquire_owned().await else {
+                            return;
+                        };
+                        let delay = match target {
+                            Some((host, port)) => probe_tcp_delay_ms(&host, port, timeout_ms).await,
+                            None => None,
+                        };
+                        let _ = tx_ref.send((node, delay));
+                    }));
+                }
+                for task in tasks {
+                    let _ = task.await;
+                }
+            })
+        };
 
         let mut pending: HashMap<String, Option<u32>> = HashMap::new();
         let mut tested = 0usize;
@@ -219,21 +339,30 @@ fn flush_pending_delays(
 }
 
 pub(crate) async fn handle_test_node_delay(shared: &SharedState, _group: &str, node: &str) {
-    let Some(client) = shared.live_client() else {
-        shared.post_notice(NoticeTone::Info, "Connect VPN to test live node latency", 3);
-        return;
-    };
-    let (test_url, timeout_ms) = {
+    let (test_url, timeout_ms, groups_snapshot) = {
         let snap = shared.snapshot.read();
         (
             snap.app_config.delay_test_url.clone(),
             snap.app_config.delay_timeout_ms,
+            Arc::clone(&snap.groups),
         )
     };
-    let delay = client
-        .test_node_delay(node, &test_url, timeout_ms)
-        .await
-        .ok();
+    let delay = if let Some(client) = shared.live_client() {
+        client
+            .test_node_delay(node, &test_url, timeout_ms)
+            .await
+            .ok()
+    } else {
+        let endpoints = shared
+            .active_profile_raw_yaml()
+            .map(|raw| factory::extract_proxy_endpoints_from_yaml(&raw))
+            .unwrap_or_default();
+        let direct_target = parse_default_direct_target(&test_url);
+        match resolve_offline_target(node, &endpoints, &groups_snapshot, &direct_target, 0) {
+            Some((host, port)) => probe_tcp_delay_ms(&host, port, timeout_ms).await,
+            None => None,
+        }
+    };
     let mut one = HashMap::new();
     one.insert(node.to_string(), delay);
     flush_pending_delays(shared, None, &mut one);

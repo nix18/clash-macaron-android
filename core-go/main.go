@@ -36,6 +36,7 @@ import (
 	"github.com/metacubex/mihomo/hub/route"
 	"github.com/metacubex/mihomo/listener"
 	LC "github.com/metacubex/mihomo/listener/config"
+	mlog "github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 	"golang.org/x/sync/semaphore"
@@ -50,9 +51,10 @@ const (
 var (
 	errTooManyOpenFiles = errors.New("open file descriptor limit guard (75% RLIMIT_NOFILE) reached")
 
-	hooksOnce sync.Once
-	tunMu     sync.Mutex
-	activeTun atomic.Pointer[runningTun]
+	hooksOnce   sync.Once
+	logRingOnce sync.Once
+	tunMu       sync.Mutex
+	activeTun   atomic.Pointer[runningTun]
 
 	udsMu               sync.Mutex
 	activeUdsGateway    *authUdsGateway
@@ -210,6 +212,21 @@ func stopUdsGatewayLocked() {
 	}
 }
 
+func startKernelLogCollector() {
+	logRingOnce.Do(func() {
+		sub := mlog.Subscribe()
+		go func() {
+			for ev := range sub {
+				// Always record INFO/WARNING/ERROR logs; include DEBUG when configured.
+				if ev.LogLevel == mlog.DEBUG && mlog.Level() != mlog.DEBUG {
+					continue
+				}
+				globalLogRing.Push(ev.Type(), ev.Payload)
+			}
+		}()
+	})
+}
+
 //export goInit
 func goInit(cHomeDir *C.char) *C.char {
 	homeDir := strings.TrimSpace(C.GoString(cHomeDir))
@@ -225,6 +242,7 @@ func goInit(cHomeDir *C.char) *C.char {
 	debug.SetGCPercent(goGCPercent)
 	initFdLimit()
 	installStaticHooks()
+	startKernelLogCollector()
 
 	return C.CString("")
 }
@@ -281,6 +299,7 @@ func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.ch
 		}
 		return C.CString(err.Error())
 	}
+	globalLogRing.Push("info", fmt.Sprintf("Mihomo core %s started (mode=%s)", constant.Version, tunnel.Mode().String()))
 
 	if sockPath != "" {
 		waitForInnerSocket(innerSockPath, 400*time.Millisecond)
@@ -331,6 +350,7 @@ func goStartTun(tunFd C.int, cStack *C.char, cGateway *C.char, cDns *C.char, han
 	}
 
 	rt.closer = closer
+	globalLogRing.Push("info", fmt.Sprintf("Android TUN attached (stack=%s, gateway=%s)", stack, gateway))
 	return C.CString("")
 }
 
@@ -374,6 +394,7 @@ func goStopCore() {
 			}
 		}
 	}
+	statistic.DefaultManager.ResetStatistic()
 
 	runtime.GC()
 	debug.FreeOSMemory()
@@ -396,6 +417,46 @@ func goUpdateDns(cDnsCsv *C.char) {
 		}
 	}
 	applySystemDns(servers)
+}
+
+//export goGetTrafficStats
+func goGetTrafficStats(
+	upNow *C.int64_t,
+	downNow *C.int64_t,
+	upTotal *C.int64_t,
+	downTotal *C.int64_t,
+) {
+	up, down := statistic.DefaultManager.Now()
+	tUp, tDown := statistic.DefaultManager.Total()
+	if upNow != nil {
+		*upNow = C.int64_t(up)
+	}
+	if downNow != nil {
+		*downNow = C.int64_t(down)
+	}
+	if upTotal != nil {
+		*upTotal = C.int64_t(tUp)
+	}
+	if downTotal != nil {
+		*downTotal = C.int64_t(tDown)
+	}
+}
+
+//export goGetMode
+func goGetMode() *C.char {
+	return C.CString(tunnel.Mode().String())
+}
+
+//export goSetMode
+func goSetMode(cMode *C.char) *C.char {
+	raw := strings.ToLower(strings.TrimSpace(C.GoString(cMode)))
+	mode, ok := tunnel.ModeMapping[raw]
+	if !ok {
+		return C.CString(fmt.Sprintf("invalid mode %q", raw))
+	}
+	tunnel.SetMode(mode)
+	globalLogRing.Push("info", fmt.Sprintf("Outbound mode switched to %s", mode.String()))
+	return C.CString("")
 }
 
 //export goForceGc

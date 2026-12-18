@@ -1,7 +1,10 @@
 package io.github.nix18.clashmacaron.vpn
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import android.system.Os
 import org.json.JSONObject
 import java.io.File
@@ -18,11 +21,14 @@ internal data class VpnState(
     val ipv6: Boolean = false,
     val bypassLan: Boolean = true,
     val mixedPort: Int = 7890,
+    val mode: String = "rule",
+    val startedAtMs: Long = 0L,
 )
 
 internal object VpnIpc {
     const val ACTION_START = "io.github.nix18.clashmacaron.vpn.ACTION_START"
     const val ACTION_STOP = "io.github.nix18.clashmacaron.vpn.ACTION_STOP"
+    const val ACTION_SET_MODE = "io.github.nix18.clashmacaron.vpn.ACTION_SET_MODE"
     const val ACTION_VPN_STATE = "io.github.nix18.clashmacaron.vpn.ACTION_VPN_STATE"
 
     const val EXTRA_CONFIG_PATH = "config_path"
@@ -33,6 +39,8 @@ internal object VpnIpc {
     const val EXTRA_IPV6 = "ipv6"
     const val EXTRA_BYPASS_LAN = "bypass_lan"
     const val EXTRA_MIXED_PORT = "mixed_port"
+    const val EXTRA_MODE = "mode"
+    const val EXTRA_STARTED_AT_MS = "started_at_ms"
 
     const val EXTRA_RUNNING = "running"
     const val EXTRA_STATUS_MESSAGE = "status_message"
@@ -44,6 +52,12 @@ internal object VpnIpc {
 
     fun defaultSocketPath(context: Context): String =
         File(context.noBackupFilesDir, "ipc/mihomo.sock").absolutePath
+
+    fun normalizeMode(raw: String?): String = when (raw?.trim()?.lowercase()) {
+        "global" -> "global"
+        "direct" -> "direct"
+        else -> "rule"
+    }
 
     private fun stateFile(context: Context): File {
         val ipcDir = File(context.noBackupFilesDir, "ipc")
@@ -80,6 +94,8 @@ internal object VpnIpc {
                 ipv6 = json.optBoolean("ipv6", false),
                 bypassLan = json.optBoolean("bypassLan", true),
                 mixedPort = json.optInt("mixedPort", 7890),
+                mode = normalizeMode(json.optString("mode", "rule")),
+                startedAtMs = json.optLong("startedAtMs", 0L),
             )
         } catch (_: Throwable) {
             VpnState(
@@ -104,6 +120,8 @@ internal object VpnIpc {
             put("ipv6", state.ipv6)
             put("bypassLan", state.bypassLan)
             put("mixedPort", state.mixedPort)
+            put("mode", normalizeMode(state.mode))
+            put("startedAtMs", state.startedAtMs)
         }
         try {
             tmp.writeText(json.toString(), Charsets.UTF_8)
@@ -120,22 +138,69 @@ internal object VpnIpc {
         }
     }
 
-    fun isVpnProcessAlive(context: Context, pid: Int): Boolean {
-        if (pid <= 0) return false
-        val expectedProcess = "${context.packageName}:vpn"
+    fun isUnixSocketAccepting(socketPath: String): Boolean {
+        if (socketPath.isBlank()) return false
+        val sockFile = File(socketPath)
+        if (!sockFile.exists()) return false
+        val socket = LocalSocket()
         return try {
-            val cmdline = File("/proc/$pid/cmdline")
-            if (!cmdline.exists()) return false
-            val text = cmdline.readText(Charsets.UTF_8)
-            text.substringBefore('\u0000') == expectedProcess
+            socket.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
+            true
         } catch (_: Throwable) {
             false
+        } finally {
+            try {
+                socket.close()
+            } catch (_: Throwable) {
+            }
         }
+    }
+
+    fun isVpnProcessAlive(
+        context: Context,
+        pid: Int,
+        socketPath: String = defaultSocketPath(context),
+    ): Boolean {
+        val expectedProcess = "${context.packageName}:vpn"
+
+        // 1. Primary (SELinux-safe on Android 10-15): ActivityManager always reports all
+        //    processes belonging to the caller's own UID (both UI and :vpn).
+        try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            val procs = am?.runningAppProcesses
+            if (procs != null) {
+                val matched = procs.any { proc ->
+                    proc.processName == expectedProcess && (pid <= 0 || proc.pid == pid)
+                }
+                if (matched) return true
+            }
+        } catch (_: Throwable) {
+        }
+
+        // 2. Secondary: live Unix Domain Socket probe on mihomo.sock (removed on stopCore).
+        if (isUnixSocketAccepting(socketPath)) {
+            return true
+        }
+
+        // 3. Legacy fallback: /proc/<pid>/cmdline on permissive kernels.
+        if (pid > 0) {
+            try {
+                val cmdline = File("/proc/$pid/cmdline")
+                if (cmdline.exists()) {
+                    val text = cmdline.readText(Charsets.UTF_8)
+                    if (text.substringBefore('\u0000') == expectedProcess) {
+                        return true
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return false
     }
 
     fun queryLiveRunning(context: Context): Boolean {
         val state = readState(context)
-        return state.running && isVpnProcessAlive(context, state.pid)
+        return state.running && isVpnProcessAlive(context, state.pid, state.socketPath)
     }
 
     fun buildStartIntent(context: Context, state: VpnState): Intent =
@@ -149,10 +214,17 @@ internal object VpnIpc {
             putExtra(EXTRA_IPV6, state.ipv6)
             putExtra(EXTRA_BYPASS_LAN, state.bypassLan)
             putExtra(EXTRA_MIXED_PORT, state.mixedPort)
+            putExtra(EXTRA_MODE, normalizeMode(state.mode))
         }
 
     fun buildStopIntent(context: Context): Intent =
         Intent(context, ClashVpnService::class.java).apply {
             action = ACTION_STOP
+        }
+
+    fun buildSetModeIntent(context: Context, mode: String): Intent =
+        Intent(context, ClashVpnService::class.java).apply {
+            action = ACTION_SET_MODE
+            putExtra(EXTRA_MODE, normalizeMode(mode))
         }
 }

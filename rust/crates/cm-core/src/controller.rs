@@ -9,7 +9,7 @@ use crate::profile;
 use anyhow::Result;
 use cm_types::{
     AppConfig, ControledMihomoConfig, CoreCommand, InstalledAppInfo, NoticeBanner, NoticeTone,
-    ProfileConfig, TrafficPoint, UiSnapshot, VpnRuntimeState,
+    OutboundMode, ProfileConfig, TrafficPoint, UiSnapshot, VpnRuntimeState,
 };
 use parking_lot::{Mutex, RwLock};
 use serde::{de::DeserializeOwned, Serialize};
@@ -38,6 +38,10 @@ pub(crate) struct SharedState {
     pub(crate) has_persisted_config: bool,
     pub(crate) profile_cfg: Mutex<ProfileConfig>,
     pub(crate) mihomo_cfg: Mutex<ControledMihomoConfig>,
+    pub(crate) selected_nodes: Mutex<dirs::SelectedNodesMap>,
+    pub(crate) pending_apply_saved_selections: AtomicBool,
+    pub(crate) last_buffered_log_seq: AtomicU64,
+    pub(crate) using_buffered_logs: AtomicBool,
     pub(crate) live_client: RwLock<Option<MihomoClient>>,
     pub(crate) ipc_secret: RwLock<Option<String>>,
     pub(crate) vpn_started_at: Mutex<Option<Instant>>,
@@ -123,17 +127,73 @@ impl SharedState {
         self.notify_ui();
     }
 
-    fn active_profile_raw_yaml(&self) -> Option<String> {
+    pub(crate) fn active_profile_raw_yaml(&self) -> Option<String> {
         let current_id = self.profile_cfg.lock().current.clone()?;
         let safe_id = dirs::validate_safe_id(&current_id).ok()?;
         fs::read_to_string(dirs::profile_file_path(&self.data_dir, safe_id)).ok()
     }
 
+    pub(crate) fn active_profile_key(&self) -> String {
+        self.profile_cfg
+            .lock()
+            .current
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("default")
+            .to_string()
+    }
+
+    pub(crate) fn record_selected_node(&self, group: &str, node: &str) {
+        let profile_key = self.active_profile_key();
+        let mut map = self.selected_nodes.lock();
+        let entry = map.entry(profile_key).or_default();
+        if entry.get(group).map(String::as_str) != Some(node) {
+            entry.insert(group.to_string(), node.to_string());
+            let _ = dirs::save_selected_nodes(&self.data_dir, &map);
+        }
+    }
+
+    pub(crate) fn record_live_group_selections(&self, groups: &[cm_types::ProxyGroupView]) {
+        let profile_key = self.active_profile_key();
+        let mut map = self.selected_nodes.lock();
+        let entry = map.entry(profile_key).or_default();
+        let mut changed = false;
+        for g in groups {
+            if !g.now.is_empty() && entry.get(&g.name).map(String::as_str) != Some(g.now.as_str()) {
+                entry.insert(g.name.clone(), g.now.clone());
+                changed = true;
+            }
+        }
+        if changed {
+            let _ = dirs::save_selected_nodes(&self.data_dir, &map);
+        }
+    }
+
+    pub(crate) fn saved_selections_for_active_profile(&self) -> Vec<(String, String)> {
+        let profile_key = self.active_profile_key();
+        self.selected_nodes
+            .lock()
+            .get(&profile_key)
+            .map(|m| m.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+            .unwrap_or_default()
+    }
+
     pub(crate) fn refresh_offline_preview(&self) {
-        let (groups, rules) = match self.active_profile_raw_yaml() {
+        let (mut groups, rules) = match self.active_profile_raw_yaml() {
             Some(raw) => factory::extract_preview_from_yaml(&raw).unwrap_or_default(),
             None => (Vec::new(), Vec::new()),
         };
+        let profile_key = self.active_profile_key();
+        if let Some(saved) = self.selected_nodes.lock().get(&profile_key) {
+            for g in &mut groups {
+                if let Some(node_name) = saved.get(&g.name) {
+                    if g.all.iter().any(|n| &n.name == node_name) {
+                        g.now = node_name.clone();
+                    }
+                }
+            }
+        }
         let (profiles_items, active_id) = {
             let pcfg = self.profile_cfg.lock();
             (pcfg.items.clone(), pcfg.current.clone())
@@ -198,15 +258,47 @@ impl SharedState {
     }
 
     pub(crate) async fn sync_live_from_client(&self, client: &MihomoClient) -> Result<()> {
-        let mode = self.snapshot.read().outbound_mode;
+        // When freshly starting VPN after selecting nodes offline, push saved selections first.
+        // When reattaching to an already-running :vpn after GUI restart, this flag is false so
+        // live Mihomo selections remain the source of truth and are synced back to disk.
+        if self
+            .pending_apply_saved_selections
+            .swap(false, Ordering::AcqRel)
+        {
+            for (group, node) in self.saved_selections_for_active_profile() {
+                let _ = client.select_proxy(&group, &node).await;
+            }
+        }
+
+        let configs_res = client.get_configs().await;
+        let mut effective_mode = self.snapshot.read().outbound_mode;
+        if let Ok(ref cfg_val) = configs_res {
+            if let Some(raw_mode) = cfg_val.get("mode").and_then(|v| v.as_str()) {
+                let parsed = OutboundMode::parse_lossy(raw_mode);
+                if parsed != effective_mode {
+                    effective_mode = parsed;
+                    {
+                        let mut mcfg = self.mihomo_cfg.lock();
+                        mcfg.mode = parsed;
+                        let _ = dirs::save_mihomo_config(&self.data_dir, &mcfg);
+                    }
+                    self.snapshot.write().outbound_mode = parsed;
+                }
+            }
+        }
+
         let ordered = self.ordered_group_names();
 
         let version_res = client.get_version().await;
-        let proxies_res = client.get_proxies(mode, &ordered).await;
+        let proxies_res = client.get_proxies(effective_mode, &ordered).await;
         let rules_res = client.get_rules().await;
         let conns_res = client.get_connections().await;
+        let logs_res = client.get_buffered_logs().await;
 
-        let mut updated = false;
+        let mut updated = configs_res.is_ok();
+        if let Ok(ref groups) = proxies_res {
+            self.record_live_group_selections(groups);
+        }
         {
             let mut snap = self.snapshot.write();
             if let Ok(ver) = version_res {
@@ -225,6 +317,12 @@ impl SharedState {
             if let Ok(conns) = conns_res {
                 let reconciled = self.conn_tracker.lock().reconcile(conns, Instant::now());
                 snap.connections = Arc::new(reconciled);
+                updated = true;
+            }
+            if let Ok((seq, entries)) = logs_res {
+                self.using_buffered_logs.store(true, Ordering::Relaxed);
+                self.last_buffered_log_seq.store(seq, Ordering::Relaxed);
+                snap.logs = Arc::new(entries.into_iter().collect());
                 updated = true;
             }
         }
@@ -291,6 +389,7 @@ impl CoreController {
             load_or_recover_yaml::<ControledMihomoConfig>(&dirs::mihomo_config_path(&data_dir));
         let (profile_cfg, profile_warn) =
             load_or_recover_yaml::<ProfileConfig>(&dirs::profile_config_path(&data_dir));
+        let selected_nodes = dirs::load_selected_nodes(&data_dir);
 
         let initial_snap = UiSnapshot {
             outbound_mode: mihomo_cfg.mode,
@@ -312,6 +411,10 @@ impl CoreController {
             has_persisted_config,
             profile_cfg: Mutex::new(profile_cfg),
             mihomo_cfg: Mutex::new(mihomo_cfg),
+            selected_nodes: Mutex::new(selected_nodes),
+            pending_apply_saved_selections: AtomicBool::new(false),
+            last_buffered_log_seq: AtomicU64::new(0),
+            using_buffered_logs: AtomicBool::new(false),
             live_client: RwLock::new(None),
             ipc_secret: RwLock::new(None),
             vpn_started_at: Mutex::new(None),
@@ -386,18 +489,62 @@ impl CoreController {
         self.shared.notify_ui();
     }
 
+    /// Synchronizes an externally-applied outbound mode (e.g., status bar notification action)
+    /// into persisted config and UI snapshot without re-patching Mihomo.
+    pub fn sync_external_mode(&self, mode: OutboundMode) {
+        let changed = {
+            let mut mcfg = self.shared.mihomo_cfg.lock();
+            if mcfg.mode != mode {
+                mcfg.mode = mode;
+                let _ = dirs::save_mihomo_config(&self.shared.data_dir, &mcfg);
+                true
+            } else {
+                self.shared.snapshot.read().outbound_mode != mode
+            }
+        };
+        if changed {
+            self.shared.snapshot.write().outbound_mode = mode;
+            self.shared.notify_ui();
+        }
+    }
+
     /// Attaches a running Mihomo IPC endpoint (Unix domain socket or HTTP loopback) and starts live sync.
     pub fn attach_live_core(&self, endpoint: IpcEndpoint, secret: Option<String>) {
+        self.attach_live_core_with_started_at(endpoint, secret, None);
+    }
+
+    /// Attaches a running Mihomo IPC endpoint while preserving the tunnel's real uptime when
+    /// reconnecting after UI process teardown/reopen.
+    pub fn attach_live_core_with_started_at(
+        &self,
+        endpoint: IpcEndpoint,
+        secret: Option<String>,
+        started_at_epoch_ms: Option<u64>,
+    ) {
         self.shared.stop_live_ws_streams();
         let client = MihomoClient::new(endpoint, secret.clone());
         *self.shared.ipc_secret.write() = secret;
         *self.shared.live_client.write() = Some(client.clone());
-        *self.shared.vpn_started_at.lock() = Some(Instant::now());
+
+        let elapsed_secs = started_at_epoch_ms
+            .filter(|&ms| ms > 0)
+            .map(|ms| profile::now_unix_ms().saturating_sub(ms) / 1000)
+            .unwrap_or(0);
+        let started_instant = Instant::now()
+            .checked_sub(Duration::from_secs(elapsed_secs))
+            .unwrap_or_else(Instant::now);
+        self.shared
+            .using_buffered_logs
+            .store(false, Ordering::Relaxed);
+        self.shared
+            .last_buffered_log_seq
+            .store(0, Ordering::Relaxed);
+        *self.shared.vpn_started_at.lock() = Some(started_instant);
         self.shared.conn_tracker.lock().reset();
         {
             let mut snap = self.shared.snapshot.write();
             snap.vpn_state = VpnRuntimeState::Running;
-            snap.uptime_secs = 0;
+            snap.uptime_secs = elapsed_secs;
         }
         self.shared.notify_ui();
 
@@ -444,6 +591,9 @@ impl CoreController {
                 ws_stop_rx,
                 global_stop_rx,
                 |shared, frame| {
+                    if shared.using_buffered_logs.load(Ordering::Relaxed) {
+                        return;
+                    }
                     if let Some(entry) = parse_log_frame(frame, format_utc_hms()) {
                         {
                             let mut snap = shared.snapshot.write();
@@ -636,6 +786,7 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
                     .unwrap_or(0);
 
                 let conns_opt = client.get_connections().await.ok();
+                let logs_opt = client.get_buffered_logs().await.ok();
                 let mut snap = shared.snapshot.write();
                 snap.uptime_secs = uptime;
                 if let Some(conns) = conns_opt {
@@ -648,6 +799,13 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
                         });
                     snap.connections = Arc::new(reconciled);
                     push_traffic_point_bounded(&mut snap, TrafficPoint { up_bps, down_bps });
+                }
+                if let Some((seq, entries)) = logs_opt {
+                    shared.using_buffered_logs.store(true, Ordering::Relaxed);
+                    let prev_seq = shared.last_buffered_log_seq.swap(seq, Ordering::Relaxed);
+                    if seq != prev_seq || snap.logs.is_empty() {
+                        snap.logs = Arc::new(entries.into_iter().collect());
+                    }
                 }
                 drop(snap);
                 shared.notify_ui();
@@ -1264,6 +1422,165 @@ rules:
         assert_eq!(snap.groups[0].total_test_count, 10);
 
         ctrl.shutdown();
+        server.abort();
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn offline_group_and_node_delay_tests_work_without_vpn() {
+        let echo_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let echo_port = echo_listener.local_addr().unwrap().port();
+        let accept_task =
+            tokio::spawn(async move { while let Ok((_sock, _)) = echo_listener.accept().await {} });
+
+        let data_dir = temp_data_dir("offline_delay");
+        let ctrl = CoreController::new(data_dir.clone(), tokio::runtime::Handle::current());
+        let yaml = format!(
+            "proxies:\n  - name: \"🇭🇰 Local Test\"\n    type: ss\n    server: 127.0.0.1\n    port: {echo_port}\n    cipher: aes-128-gcm\n    password: test\nproxy-groups:\n  - name: Proxy\n    type: select\n    proxies:\n      - \"🇭🇰 Local Test\"\n      - REJECT\nrules:\n  - MATCH,Proxy\n"
+        );
+        ctrl.dispatch(CoreCommand::ImportProfileYaml {
+            name: "Offline".to_string(),
+            yaml,
+        });
+
+        for _ in 0..40 {
+            if !ctrl.snapshot_clone().groups.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        assert_eq!(ctrl.snapshot_clone().groups.len(), 1);
+        assert!(ctrl.snapshot_clone().groups[0].all[0].delay_ms.is_none());
+
+        // Offline single-node delay test (VPN disconnected)
+        ctrl.dispatch(CoreCommand::TestNodeDelay {
+            group: "Proxy".to_string(),
+            node: "🇭🇰 Local Test".to_string(),
+        });
+        for _ in 0..80 {
+            if ctrl.snapshot_clone().groups[0].all[0].delay_ms.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        let after_single = ctrl.snapshot_clone();
+        assert!(
+            after_single.groups[0].all[0]
+                .delay_ms
+                .is_some_and(|ms| ms >= 1),
+            "offline single-node TCP RTT test must populate positive delay_ms"
+        );
+        assert!(after_single.groups[0].all[0].alive);
+
+        // Offline group delay test (VPN disconnected)
+        let seq_before = after_single.delay_update_seq;
+        ctrl.dispatch(CoreCommand::TestGroupDelay("Proxy".to_string()));
+        for _ in 0..80 {
+            let s = ctrl.snapshot_clone();
+            if s.delay_update_seq > seq_before
+                && !s.groups[0].testing
+                && s.groups[0].tested_count >= 2
+            {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let after_group = ctrl.snapshot_clone();
+        assert!(!after_group.groups[0].testing);
+        assert_eq!(after_group.groups[0].tested_count, 2);
+        assert!(after_group.groups[0].all[0].delay_ms.is_some());
+        assert!(after_group.groups[0].all[1].delay_ms.is_none());
+
+        ctrl.shutdown();
+        accept_task.abort();
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn selected_nodes_persist_across_reopen_and_buffered_logs_sync() {
+        let data_dir = temp_data_dir("persist_nodes_and_logs");
+        let yaml = "proxies:\n  - name: \"🇭🇰 HK 01\"\n    type: ss\n    server: 1.1.1.1\n    port: 443\n  - name: \"🇯🇵 JP 02\"\n    type: ss\n    server: 1.1.1.2\n    port: 443\nproxy-groups:\n  - name: Proxy\n    type: select\n    proxies:\n      - \"🇭🇰 HK 01\"\n      - \"🇯🇵 JP 02\"\nrules:\n  - MATCH,Proxy\n";
+
+        {
+            let ctrl1 = CoreController::new(data_dir.clone(), tokio::runtime::Handle::current());
+            ctrl1.dispatch(CoreCommand::ImportProfileYaml {
+                name: "Test".to_string(),
+                yaml: yaml.to_string(),
+            });
+            for _ in 0..40 {
+                if !ctrl1.snapshot_clone().groups.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            ctrl1.dispatch(CoreCommand::SelectProxy {
+                group: "Proxy".to_string(),
+                node: "🇯🇵 JP 02".to_string(),
+            });
+            for _ in 0..40 {
+                if ctrl1.snapshot_clone().groups[0].now == "🇯🇵 JP 02" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(15)).await;
+            }
+            assert_eq!(ctrl1.snapshot_clone().groups[0].now, "🇯🇵 JP 02");
+            ctrl1.shutdown();
+        }
+
+        // Simulate GUI killed and reopened: offline preview must restore selected node JP 02
+        let ctrl2 = CoreController::new(data_dir.clone(), tokio::runtime::Handle::current());
+        assert_eq!(ctrl2.snapshot_clone().groups[0].now, "🇯🇵 JP 02");
+
+        // Verify /cm-logs buffered log recovery on attach
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let body = if first_line.starts_with("GET /version ") {
+                        r#"{"version":"v1.19.35"}"#
+                    } else if first_line.starts_with("GET /configs ") {
+                        r#"{"mode":"global"}"#
+                    } else if first_line.starts_with("GET /proxies ") {
+                        r#"{"proxies":{"Proxy":{"name":"Proxy","type":"Selector","now":"🇯🇵 JP 02","all":["🇭🇰 HK 01","🇯🇵 JP 02"]},"🇭🇰 HK 01":{"name":"🇭🇰 HK 01","type":"Shadowsocks","alive":true,"udp":true,"history":[]},"🇯🇵 JP 02":{"name":"🇯🇵 JP 02","type":"Shadowsocks","alive":true,"udp":true,"history":[{"delay":42}]}}}"#
+                    } else if first_line.starts_with("GET /rules ") {
+                        r#"{"rules":[]}"#
+                    } else if first_line.starts_with("GET /connections ") {
+                        r#"{"downloadTotal":0,"uploadTotal":0,"connections":[]}"#
+                    } else if first_line.starts_with("GET /cm-logs ") {
+                        r#"{"seq":2,"logs":[{"time":"11:15:00","type":"info","payload":"Mihomo started"},{"time":"11:15:01","type":"warning","payload":"[TCP] example.com -> Proxy"}]}"#
+                    } else {
+                        "{}"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        ctrl2.attach_live_core(IpcEndpoint::Http(format!("http://{addr}")), None);
+        for _ in 0..60 {
+            let s = ctrl2.snapshot_clone();
+            if s.logs.len() >= 2 && s.outbound_mode == OutboundMode::Global {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let snap = ctrl2.snapshot_clone();
+        assert_eq!(snap.outbound_mode, OutboundMode::Global);
+        assert_eq!(snap.groups[0].now, "🇯🇵 JP 02");
+        assert_eq!(snap.logs.len(), 2);
+        assert!(snap.logs[1].payload.contains("example.com"));
+
+        ctrl2.shutdown();
         server.abort();
         let _ = fs::remove_dir_all(&data_dir);
     }
