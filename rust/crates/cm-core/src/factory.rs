@@ -221,6 +221,15 @@ fn synthesize_android_runtime_doc(
         root.remove("external-ui");
         root.remove("external-ui-url");
         root.remove("external-ui-name");
+        // Strip root-only / redundant legacy inbound ports & Linux netfilter hooks on Android.
+        root.remove("port");
+        root.remove("socks-port");
+        root.remove("redir-port");
+        root.remove("tproxy-port");
+        root.remove("ebpf");
+        root.remove("iptables");
+        root.remove("routing-mark");
+        root.remove("interface-name");
 
         if let Some(sec) = ipc_secret.map(str::trim).filter(|s| !s.is_empty()) {
             root.insert(ykey("secret"), ykey(sec));
@@ -241,6 +250,27 @@ fn synthesize_android_runtime_doc(
         root.insert(ykey("ipv6"), Value::Bool(app_cfg.ipv6));
         root.insert(ykey("mode"), ykey(mihomo_cfg.mode.as_api_str()));
         root.insert(ykey("geodata-loader"), ykey("memconservative"));
+        // Default to China-reachable jsDelivr CDN mirrors when profile doesn't specify custom geox-url.
+        if !root.contains_key("geox-url") {
+            let mut geox = Mapping::new();
+            geox.insert(
+                ykey("geoip"),
+                ykey("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat"),
+            );
+            geox.insert(
+                ykey("geosite"),
+                ykey("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat"),
+            );
+            geox.insert(
+                ykey("mmdb"),
+                ykey("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb"),
+            );
+            geox.insert(
+                ykey("asn"),
+                ykey("https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb"),
+            );
+            root.insert(ykey("geox-url"), Value::Mapping(geox));
+        }
 
         // Android VpnService owns the TUN device & routing; strictly disable Mihomo's self-managed
         // TUN so live `PUT /configs?force=true` never tries to open `/dev/net/tun` on Android.
@@ -304,6 +334,14 @@ const TOLERANT_STRIPPED_TOP_KEYS: &[&str] = &[
     "external-ui",
     "external-ui-url",
     "external-ui-name",
+    "port",
+    "socks-port",
+    "redir-port",
+    "tproxy-port",
+    "ebpf",
+    "iptables",
+    "routing-mark",
+    "interface-name",
     "secret",
     "mixed-port",
     "allow-lan",
@@ -387,6 +425,14 @@ fn synthesize_tolerant_android_runtime_yaml(
     kept.push_str(&format!("log-level: {tolerant_level}\n"));
     kept.push_str("profile:\n  store-selected: true\n  store-fake-ip: true\n");
     kept.push_str("geodata-loader: memconservative\n");
+    if !kept
+        .lines()
+        .any(|l| top_level_yaml_key(l) == Some("geox-url"))
+    {
+        kept.push_str(
+            "geox-url:\n  geoip: \"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.dat\"\n  geosite: \"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geosite.dat\"\n  mmdb: \"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb\"\n  asn: \"https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/GeoLite2-ASN.mmdb\"\n",
+        );
+    }
     kept.push_str(
         "tun:\n  enable: false\n  auto-route: false\n  auto-detect-interface: false\n  stack: gvisor\n  dns-hijack:\n    - any:53\n",
     );
@@ -932,6 +978,10 @@ rules:
 
         let dup_yaml = r#"
 external-controller: 0.0.0.0:9090
+redir-port: 7892
+tproxy-port: 7893
+port: 7890
+socks-port: 7891
 tun:
   enable: true
   auto-route: true
@@ -973,6 +1023,9 @@ rules:
         assert!(out.contains("enable: false"));
         assert!(out.contains("https://doh.pub/dns-query"));
         assert!(out.contains("HK 01"));
+        assert!(out.contains("cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@release/geoip.metadb"));
+        assert!(!out.contains("redir-port:"));
+        assert!(!out.contains("tproxy-port:"));
 
         let endpoints = extract_proxy_endpoints_from_yaml(dup_yaml);
         assert_eq!(

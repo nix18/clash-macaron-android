@@ -282,6 +282,11 @@ func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.ch
 			cfg.General.Tun.Enable = false
 			cfg.General.Tun.AutoRoute = false
 			cfg.General.Tun.AutoDetectInterface = false
+			// Disable root-only / redundant legacy inbound ports on Android (mixed-port handles HTTP+SOCKS5).
+			cfg.General.Port = 0
+			cfg.General.SocksPort = 0
+			cfg.General.RedirPort = 0
+			cfg.General.TProxyPort = 0
 			// Disable all other controller endpoints and external UI hooks so
 			// the authenticated UDS gateway is the sole control plane.
 			cfg.Controller.ExternalControllerTLS = ""

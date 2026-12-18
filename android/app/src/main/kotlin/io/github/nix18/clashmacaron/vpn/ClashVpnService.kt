@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -378,6 +379,7 @@ class ClashVpnService : VpnService() {
             val configYamlUtf8 = configFile.readBytes()
 
             val homeDir = File(noBackupFilesDir, "work").apply { mkdirs() }
+            ensureBundledGeoData(homeDir)
             if (!coreInitialized) {
                 val initErr = ClashCoreBridge.nativeInit(homeDir.absolutePath)
                 if (initErr.isNotEmpty()) {
@@ -393,21 +395,43 @@ class ClashVpnService : VpnService() {
             }
 
             // Capture active non-VPN physical networks & DNS BEFORE builder.establish()
-            // promotes the TUN interface to system activeNetwork.
+            // promotes the TUN interface to system activeNetwork, and seed Mihomo + Go
+            // net.DefaultResolver BEFORE nativeStartCore() so provider/DNS lookups never stall.
             val (initialUnderlying, initialDnsCsv) = captureInitialUnderlyingNetworksAndDns()
+            val bootstrapDnsCsv = initialDnsCsv.ifBlank { "223.5.5.5,119.29.29.29" }
+            try {
+                ClashCoreBridge.nativeUpdateDns(bootstrapDnsCsv)
+                lastPushedDnsCsv = bootstrapDnsCsv
+            } catch (t: Throwable) {
+                Log.w(TAG, "Pre-core nativeUpdateDns failed", t)
+            }
+
+            // Resolve a conflict-free loopback mixed-port when another proxy app already binds 7890.
+            val effectiveMixedPort = resolveAvailableMixedPort(params.mixedPort)
+            val effectiveParams = if (effectiveMixedPort != params.mixedPort) {
+                Log.i(TAG, "Mixed port ${params.mixedPort} is in use; switching to fallback port $effectiveMixedPort")
+                params.copy(mixedPort = effectiveMixedPort)
+            } else {
+                params
+            }
+            val effectiveConfigUtf8 = if (effectiveMixedPort != params.mixedPort) {
+                overrideMixedPortInYaml(configYamlUtf8, effectiveMixedPort)
+            } else {
+                configYamlUtf8
+            }
 
             coreActive = true
             val startCoreErr = ClashCoreBridge.nativeStartCore(
-                configYamlUtf8,
-                params.socketPath,
-                params.secret,
+                effectiveConfigUtf8,
+                effectiveParams.socketPath,
+                effectiveParams.secret,
             )
             if (startCoreErr.isNotEmpty()) {
                 throw IllegalStateException("Start core failed: $startCoreErr")
             }
             if (destroyed.get()) return
 
-            val builder = buildVpnInterface(params, initialUnderlying)
+            val builder = buildVpnInterface(effectiveParams, initialUnderlying)
             val pfd = builder.establish()
                 ?: throw IllegalStateException("VpnService.Builder.establish returned null")
             if (destroyed.get()) {
@@ -422,14 +446,14 @@ class ClashVpnService : VpnService() {
             // detachFd() transfers sole FD ownership to Go nativeStartTun.
             // Kotlin MUST NEVER call pfd.close() after detachFd().
             val tunFd = pfd.detachFd()
-            val gateway = if (params.ipv6) {
+            val gateway = if (effectiveParams.ipv6) {
                 "$TUN_IPV4_ADDR/$TUN_IPV4_PREFIX,$TUN_IPV6_ADDR/$TUN_IPV6_PREFIX"
             } else {
                 "$TUN_IPV4_ADDR/$TUN_IPV4_PREFIX"
             }
             // Hijack all port-53 DNS entering the TUN (0.0.0.0:53 / [::]:53) plus TUN virtual DNS,
             // preventing dual-network Wi-Fi + Cellular DNS blackholes.
-            val dns = if (params.ipv6) {
+            val dns = if (effectiveParams.ipv6) {
                 "0.0.0.0:53,[::]:53,$TUN_IPV4_DNS,$TUN_IPV6_DNS"
             } else {
                 "0.0.0.0:53,$TUN_IPV4_DNS"
@@ -449,22 +473,21 @@ class ClashVpnService : VpnService() {
 
             isRunning = true
             if (destroyed.get()) return
-            lastPushedDnsCsv = ""
             lastAppliedUnderlyingIds = initialUnderlying.map { it.networkHandle }
-            if (initialDnsCsv.isNotEmpty()) {
+            if (initialDnsCsv.isNotEmpty() && initialDnsCsv != lastPushedDnsCsv) {
                 try {
                     ClashCoreBridge.nativeUpdateDns(initialDnsCsv)
                     lastPushedDnsCsv = initialDnsCsv
                 } catch (t: Throwable) {
-                    Log.w(TAG, "Initial nativeUpdateDns failed", t)
+                    Log.w(TAG, "Post-TUN nativeUpdateDns failed", t)
                 }
             }
             registerNetworkCallback()
 
-            val liveMode = queryLiveModeOrFallback(params.mode)
+            val liveMode = queryLiveModeOrFallback(effectiveParams.mode)
             val connectedText = getString(R.string.vpn_status_connected)
             val startedAtMs = System.currentTimeMillis()
-            val activeState = params.copy(
+            val activeState = effectiveParams.copy(
                 running = true,
                 pid = Process.myPid(),
                 statusMessage = connectedText,
@@ -692,6 +715,102 @@ class ClashVpnService : VpnService() {
         }
 
         return builder
+    }
+
+    private fun ensureBundledGeoData(homeDir: File) {
+        val assetNames = try {
+            assets.list("geodata")?.filter { it.isNotBlank() }.orEmpty()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to list bundled geodata assets", t)
+            return
+        }
+        if (assetNames.isEmpty()) return
+
+        val existingLower = homeDir.listFiles()
+            ?.filter { it.isFile && it.length() > 0L }
+            ?.map { it.name.lowercase(Locale.ROOT) }
+            ?.toSet()
+            .orEmpty()
+
+        for (name in assetNames) {
+            val lower = name.lowercase(Locale.ROOT)
+            val alreadyPresent = if (lower == "geoip.metadb" || lower == "country.mmdb" || lower == "geoip.db") {
+                "geoip.metadb" in existingLower || "country.mmdb" in existingLower || "geoip.db" in existingLower
+            } else {
+                lower in existingLower
+            }
+            if (alreadyPresent) continue
+
+            val target = File(homeDir, name)
+            val tmp = File(homeDir, ".$name.tmp.${Process.myPid()}")
+            try {
+                assets.open("geodata/$name").use { input ->
+                    tmp.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+                if (tmp.length() > 0L) {
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                    Log.i(TAG, "Extracted bundled geodata asset: $name (${target.length()} bytes)")
+                } else {
+                    tmp.delete()
+                }
+            } catch (t: Throwable) {
+                tmp.delete()
+                Log.w(TAG, "Failed to extract bundled geodata asset $name", t)
+            }
+        }
+    }
+
+    private fun isLoopbackPortAvailable(port: Int): Boolean {
+        if (port !in 1024..65535) return false
+        return try {
+            ServerSocket().use { sock ->
+                sock.reuseAddress = true
+                sock.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 1)
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun resolveAvailableMixedPort(preferred: Int): Int {
+        val candidates = buildList {
+            if (preferred in 1024..65535) add(preferred)
+            add(7897)
+            for (p in 17890..17899) add(p)
+        }.distinct()
+
+        for (port in candidates) {
+            if (isLoopbackPortAvailable(port)) {
+                return port
+            }
+        }
+        return try {
+            ServerSocket().use { sock ->
+                sock.reuseAddress = true
+                sock.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 1)
+                sock.localPort
+            }
+        } catch (_: Throwable) {
+            preferred.takeIf { it in 1024..65535 } ?: 7890
+        }
+    }
+
+    private fun overrideMixedPortInYaml(rawBytes: ByteArray, port: Int): ByteArray {
+        val text = rawBytes.toString(Charsets.UTF_8)
+        val regex = Regex("(?m)^mixed-port:\\s*.*$")
+        val updated = if (regex.containsMatchIn(text)) {
+            regex.replace(text, "mixed-port: $port")
+        } else {
+            val sep = if (text.endsWith('\n') || text.isEmpty()) "" else "\n"
+            "${text}${sep}mixed-port: $port\n"
+        }
+        return updated.toByteArray(Charsets.UTF_8)
     }
 
     private fun generateHexSecret256(): String {

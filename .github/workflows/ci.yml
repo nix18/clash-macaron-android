@@ -194,6 +194,9 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build -p cm-android --release --features ci-walkthrough
 
+      - name: Bundle verified MetaCubeX GeoIP & GeoSite databases
+        run: bash scripts/fetch_geodata.sh
+
       - name: Setup Gradle 8.11.1
         uses: gradle/actions/setup-gradle@v4
         with:

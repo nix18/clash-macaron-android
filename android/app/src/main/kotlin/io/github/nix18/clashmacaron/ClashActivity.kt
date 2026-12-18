@@ -51,7 +51,7 @@ class ClashActivity : NativeActivity() {
         private const val REQ_VPN_CONSENT = 4001
         private const val REQ_PICK_YAML = 4002
         private const val REQ_POST_NOTIFICATIONS = 4003
-        private const val VPN_LAUNCH_GRACE_MS = 6000L
+        private const val VPN_LAUNCH_GRACE_MS = 15000L
         private const val MAX_YAML_BYTES = 4 * 1024 * 1024 // 4 MiB
         private const val CLIPBOARD_TIMEOUT_MS = 1500L
         private const val COLOR_SYSTEM_BAR_LIGHT = 0xFFF7F3EC.toInt()
