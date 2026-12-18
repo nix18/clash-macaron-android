@@ -10,6 +10,7 @@ mod nfa;
 pub mod profile;
 pub mod route_preview;
 pub mod security;
+mod sub_convert;
 
 pub use controller::{CoreController, VpnBackend};
 pub use ipc::{

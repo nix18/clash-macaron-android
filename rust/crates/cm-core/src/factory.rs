@@ -1,4 +1,5 @@
 use crate::dirs;
+use crate::sub_convert::looks_like_clash_yaml;
 use anyhow::{Context, Result};
 use cm_types::{
     AppConfig, ControledMihomoConfig, ProfileConfig, ProxyGroupView, ProxyNodeView, RuleView,
@@ -122,29 +123,6 @@ fn parse_profile_yaml(raw: &str, label: &str) -> Result<Value> {
         Value::Mapping(_) => Ok(parsed),
         _ => anyhow::bail!("profile '{label}' top-level YAML node must be a mapping"),
     }
-}
-
-fn load_base_profile(data_dir: &Path, profile_cfg: &ProfileConfig) -> Result<Value> {
-    let Some(raw_id) = profile_cfg
-        .current
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return Ok(build_skeleton_profile());
-    };
-
-    let current_id = dirs::validate_safe_id(raw_id)?;
-    let path = dirs::profile_file_path(data_dir, current_id);
-    if !path.exists() {
-        if current_id == "default" {
-            return Ok(build_skeleton_profile());
-        }
-        anyhow::bail!("active profile file does not exist: {}", path.display());
-    }
-    let raw = fs::read_to_string(&path)
-        .with_context(|| format!("failed to read active profile {}", path.display()))?;
-    parse_profile_yaml(&raw, &path.display().to_string())
 }
 
 fn is_system_dns_entry(entry: &str) -> bool {
@@ -312,6 +290,139 @@ fn synthesize_android_runtime_doc(
     serde_yaml_ng::to_string(&doc).context("failed to serialize compiled Android Mihomo config")
 }
 
+const TOLERANT_STRIPPED_TOP_KEYS: &[&str] = &[
+    "external-controller",
+    "external-controller-tls",
+    "external-controller-cors",
+    "external-controller-unix",
+    "external-controller-pipe",
+    "external-doh-server",
+    "external-ui",
+    "external-ui-url",
+    "external-ui-name",
+    "secret",
+    "mixed-port",
+    "allow-lan",
+    "bind-address",
+    "ipv6",
+    "mode",
+    "geodata-loader",
+    "tun",
+];
+
+fn top_level_yaml_key(line: &str) -> Option<&str> {
+    if line.starts_with(' ') || line.starts_with('\t') {
+        return None;
+    }
+    let trimmed = line.trim_start();
+    if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('-') {
+        return None;
+    }
+    let (key, _) = trimmed.split_once(':')?;
+    let clean = key.trim().trim_matches('"').trim_matches('\'');
+    if clean.is_empty() {
+        None
+    } else {
+        Some(clean)
+    }
+}
+
+/// Tolerant fallback runtime synthesis for Clash/Mihomo YAMLs that Go `yaml.v3` accepts
+/// (e.g., duplicate keys or YAML 1.1 quirks) when strict `serde_yaml_ng` fails.
+fn synthesize_tolerant_android_runtime_yaml(
+    raw_yaml: &str,
+    app_cfg: &AppConfig,
+    mihomo_cfg: &ControledMihomoConfig,
+    ipc_secret: Option<&str>,
+) -> String {
+    let clean = raw_yaml.strip_prefix('\u{feff}').unwrap_or(raw_yaml);
+    let mut kept = String::with_capacity(clean.len() + 512);
+    let mut skipping_block = false;
+    let mut has_dns_block = false;
+
+    for line in clean.lines() {
+        if let Some(key) = top_level_yaml_key(line) {
+            if key == "dns" {
+                has_dns_block = true;
+            }
+            if TOLERANT_STRIPPED_TOP_KEYS.contains(&key) {
+                skipping_block = true;
+                continue;
+            }
+            skipping_block = false;
+        } else if skipping_block {
+            if line.starts_with(' ') || line.starts_with('\t') || line.trim().is_empty() {
+                continue;
+            }
+            skipping_block = false;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+
+    let bind_addr = if app_cfg.allow_lan { "*" } else { "127.0.0.1" };
+    kept.push_str("\n# Android runtime security & network overrides\n");
+    kept.push_str("external-controller: \"\"\n");
+    if let Some(sec) = ipc_secret.map(str::trim).filter(|s| !s.is_empty()) {
+        kept.push_str(&format!("secret: \"{sec}\"\n"));
+    }
+    kept.push_str(&format!("mixed-port: {}\n", app_cfg.mixed_port));
+    kept.push_str(&format!("allow-lan: {}\n", app_cfg.allow_lan));
+    kept.push_str(&format!("bind-address: \"{bind_addr}\"\n"));
+    kept.push_str(&format!("ipv6: {}\n", app_cfg.ipv6));
+    kept.push_str(&format!("mode: {}\n", mihomo_cfg.mode.as_api_str()));
+    kept.push_str("geodata-loader: memconservative\n");
+    kept.push_str(
+        "tun:\n  enable: false\n  auto-route: false\n  auto-detect-interface: false\n  stack: gvisor\n  dns-hijack:\n    - any:53\n",
+    );
+    if !has_dns_block {
+        kept.push_str(&format!(
+            "dns:\n  enable: true\n  ipv6: {}\n  enhanced-mode: fake-ip\n  fake-ip-range: 198.18.0.1/16\n  default-nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - 1.1.1.1\n  nameserver:\n    - https://doh.pub/dns-query\n    - https://dns.alidns.com/dns-query\n    - https://1.1.1.1/dns-query\n",
+            app_cfg.ipv6
+        ));
+    }
+    kept
+}
+
+fn load_base_profile_raw(data_dir: &Path, profile_cfg: &ProfileConfig) -> Result<Option<String>> {
+    let Some(raw_id) = profile_cfg
+        .current
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Ok(None);
+    };
+
+    let current_id = dirs::validate_safe_id(raw_id)?;
+    let path = dirs::profile_file_path(data_dir, current_id);
+    if !path.exists() {
+        if current_id == "default" {
+            return Ok(None);
+        }
+        anyhow::bail!("active profile file does not exist: {}", path.display());
+    }
+    let raw = fs::read_to_string(&path)
+        .with_context(|| format!("failed to read active profile {}", path.display()))?;
+    Ok(Some(raw))
+}
+
+fn compile_raw_to_android_yaml(
+    raw: &str,
+    label: &str,
+    app_cfg: &AppConfig,
+    mihomo_cfg: &ControledMihomoConfig,
+    ipc_secret: Option<&str>,
+) -> Result<String> {
+    match parse_profile_yaml(raw, label) {
+        Ok(doc) => synthesize_android_runtime_doc(doc, app_cfg, mihomo_cfg, ipc_secret),
+        Err(_err) if looks_like_clash_yaml(raw) => Ok(synthesize_tolerant_android_runtime_yaml(
+            raw, app_cfg, mihomo_cfg, ipc_secret,
+        )),
+        Err(err) => Err(err),
+    }
+}
+
 /// Compiles the active profile + app settings into an Android-safe `<data_dir>/work/config.yaml`.
 pub fn compile_runtime_config(
     data_dir: &Path,
@@ -320,8 +431,17 @@ pub fn compile_runtime_config(
     profile_cfg: &ProfileConfig,
     ipc_secret: Option<&str>,
 ) -> Result<PathBuf> {
-    let doc = load_base_profile(data_dir, profile_cfg)?;
-    let yaml_out = synthesize_android_runtime_doc(doc, app_cfg, mihomo_cfg, ipc_secret)?;
+    let yaml_out = match load_base_profile_raw(data_dir, profile_cfg)? {
+        Some(raw) => {
+            compile_raw_to_android_yaml(&raw, "active-profile", app_cfg, mihomo_cfg, ipc_secret)?
+        }
+        None => synthesize_android_runtime_doc(
+            build_skeleton_profile(),
+            app_cfg,
+            mihomo_cfg,
+            ipc_secret,
+        )?,
+    };
     let out_path = dirs::work_config_path(data_dir);
     dirs::atomic_write_str(&out_path, &yaml_out)?;
     Ok(out_path)
@@ -338,8 +458,8 @@ pub fn compile_staged_profile_candidate(
     staged_out_path: &Path,
 ) -> Result<()> {
     let safe_id = dirs::validate_safe_id(candidate_id)?;
-    let doc = parse_profile_yaml(candidate_yaml, safe_id)?;
-    let yaml_out = synthesize_android_runtime_doc(doc, app_cfg, mihomo_cfg, ipc_secret)?;
+    let yaml_out =
+        compile_raw_to_android_yaml(candidate_yaml, safe_id, app_cfg, mihomo_cfg, ipc_secret)?;
     dirs::atomic_write_str(staged_out_path, &yaml_out)?;
     Ok(())
 }
@@ -644,6 +764,60 @@ rules:
         assert_eq!(rules[1].proxy, "DIRECT");
         assert_eq!(rules[2].rule_type, "MATCH");
         assert_eq!(rules[2].proxy, "PROXY");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn tolerant_runtime_synthesis_handles_duplicate_keys_safely() {
+        let dir =
+            std::env::temp_dir().join(format!("cm_core_factory_dup_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dirs::ensure_data_subdirs(&dir).unwrap();
+
+        let dup_yaml = r#"
+external-controller: 0.0.0.0:9090
+tun:
+  enable: true
+  auto-route: true
+mode: rule
+mode: global
+proxies:
+  - name: "🇭🇰 HK 01"
+    type: ss
+    server: 1.2.3.4
+    port: 443
+    cipher: aes-128-gcm
+    password: secret
+proxy-groups:
+  - name: Proxy
+    type: select
+    proxies:
+      - "🇭🇰 HK 01"
+rules:
+  - MATCH,Proxy
+"#;
+        let staged = dirs::work_dir(&dir).join(".staged-dup.yaml");
+        let app_cfg = AppConfig::default();
+        let mihomo_cfg = ControledMihomoConfig::default();
+
+        compile_staged_profile_candidate(
+            &app_cfg,
+            &mihomo_cfg,
+            "dup",
+            dup_yaml,
+            Some("tok999"),
+            &staged,
+        )
+        .expect("duplicate-key Clash YAML must pass tolerant compilation");
+
+        let out = fs::read_to_string(&staged).unwrap();
+        assert!(!out.contains("0.0.0.0:9090"));
+        assert!(out.contains("external-controller: \"\""));
+        assert!(out.contains("secret: \"tok999\""));
+        assert!(out.contains("enable: false"));
+        assert!(out.contains("https://doh.pub/dns-query"));
+        assert!(out.contains("HK 01"));
 
         let _ = fs::remove_dir_all(&dir);
     }

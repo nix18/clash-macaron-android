@@ -261,17 +261,21 @@ pub(crate) async fn handle_auto_select_best(shared: &SharedState, group: &str) {
 }
 
 pub(crate) async fn handle_import_yaml(shared: &SharedState, name: &str, yaml: &str) {
-    let clean = yaml.strip_prefix('\u{feff}').unwrap_or(yaml);
-    if let Err(err) = profile::validate_profile_yaml(clean)
-        .and_then(|()| shared.stage_validate_profile("staged-import", clean))
-    {
+    let normalized = match profile::normalize_profile_content(yaml) {
+        Ok(n) => n,
+        Err(err) => {
+            shared.post_notice(NoticeTone::Error, format!("Invalid profile: {err}"), 5);
+            return;
+        }
+    };
+    if let Err(err) = shared.stage_validate_profile("staged-import", &normalized) {
         shared.post_notice(NoticeTone::Error, format!("Invalid profile YAML: {err}"), 5);
         return;
     }
 
     let import_res = {
         let mut pcfg = shared.profile_cfg.lock();
-        profile::import_local_yaml(&shared.data_dir, &mut pcfg, name, clean)
+        profile::import_local_yaml(&shared.data_dir, &mut pcfg, name, &normalized)
     };
     match import_res {
         Ok(item) => {

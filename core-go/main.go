@@ -262,6 +262,8 @@ func goStartCore(configData unsafe.Pointer, configLen C.int, cUnixSockPath *C.ch
 		func(cfg *config.Config) {
 			// Android TUN is attached via VpnService fd in nativeStartTun, not root /dev/net/tun.
 			cfg.General.Tun.Enable = false
+			cfg.General.Tun.AutoRoute = false
+			cfg.General.Tun.AutoDetectInterface = false
 			// Disable all other controller endpoints and external UI hooks so
 			// the authenticated UDS gateway is the sole control plane.
 			cfg.Controller.ExternalControllerTLS = ""

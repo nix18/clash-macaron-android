@@ -126,7 +126,8 @@ class LocalTestServer:
                     outer.sub_hits += 1
                     payload = SAMPLE_SUBSCRIPTION_YAML.encode("utf-8")
                     self.send_response(200)
-                    self.send_header("Content-Type", "text/yaml; charset=utf-8")
+                    # Simulate real-world PHP/panel servers emitting text/html for Clash YAML.
+                    self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header(
                         "Subscription-Userinfo",
                         "upload=1073741824; download=2147483648; total=107374182400; expire=1893456000",
