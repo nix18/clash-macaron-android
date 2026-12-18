@@ -223,9 +223,12 @@ export component TabProxies inherits Rectangle {
                                 spacing: 4px;
                                 alignment: center;
 
-                                IconBolt {
-                                    size: 14px;
-                                    color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconBolt {
+                                        size: 14px;
+                                        color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
+                                    }
                                 }
 
                                 Text {
