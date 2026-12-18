@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -70,9 +71,11 @@ func (r *logRingBuffer) MarshalSnapshotJSON() []byte {
 	copy(snap.Logs, r.entries)
 	r.mu.Unlock()
 
-	data, err := json.Marshal(snap)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(snap); err != nil {
 		return []byte(`{"seq":0,"logs":[]}`)
 	}
-	return data
+	return bytes.TrimSpace(buf.Bytes())
 }
