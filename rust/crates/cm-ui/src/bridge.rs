@@ -9,10 +9,13 @@ use crate::{
     ConnectionRowItem, I18n, InstalledAppRowItem, LogRowItem, MainWindow, PlatformActions,
     ProfileRowItem, ProxyRowItem, RouteHopItem, RuleRowItem, Theme,
 };
-use cm_core::{fuzzy, CoreController};
+use cm_core::{
+    fuzzy, select_china_bypass_packages, select_recommended_proxy_packages, CoreController,
+    APP_CURRENT_VERSION,
+};
 use cm_types::{
-    format_bytes, format_speed, AppConfig, AppTheme, CoreCommand, NoticeTone, OutboundMode,
-    ProxyGroupView, ProxyNodeView, UiSnapshot,
+    format_bytes, format_speed, AppConfig, AppLanguage, AppTheme, CoreCommand, NoticeTone,
+    OutboundMode, PerAppProxyMode, ProxyGroupView, ProxyNodeView, UiSnapshot, UpdateStatus,
 };
 use parking_lot::Mutex;
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
@@ -121,6 +124,7 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
     window.set_bypass_lan(st.effective_config.bypass_lan);
     window.set_ipv6(st.effective_config.ipv6);
     window.set_auto_connect_on_boot(st.effective_config.auto_connect_on_boot);
+    window.set_auto_check_update(st.effective_config.auto_check_update);
     window.set_allow_lan(st.effective_config.allow_lan);
 
     let port_str = st.effective_config.mixed_port.to_string();
@@ -373,17 +377,28 @@ fn build_installed_app_rows(snap: &UiSnapshot, st: &UiLocalState) -> Vec<Install
         .iter()
         .map(String::as_str)
         .collect();
-    fuzzy::filter_installed_apps(&snap.installed_apps, &st.app_search, st.app_show_system)
-        .into_iter()
-        .map(|app| InstalledAppRowItem {
-            package_name: SharedString::from(&app.package_name),
-            label: SharedString::from(&app.label),
-            monogram: SharedString::from(&app.monogram),
-            hue_index: i32::from(app.hue_index % 5),
-            is_system: app.is_system,
-            selected: selected.contains(app.package_name.as_str()),
-        })
-        .collect()
+    let mut rows: Vec<InstalledAppRowItem> =
+        fuzzy::filter_installed_apps(&snap.installed_apps, &st.app_search, true)
+            .into_iter()
+            .filter_map(|app| {
+                let is_selected = selected.contains(app.package_name.as_str());
+                if !st.app_show_system && app.is_system && !is_selected {
+                    return None;
+                }
+                Some(InstalledAppRowItem {
+                    package_name: SharedString::from(&app.package_name),
+                    label: SharedString::from(&app.label),
+                    monogram: SharedString::from(&app.monogram),
+                    hue_index: i32::from(app.hue_index % 5),
+                    is_system: app.is_system,
+                    selected: is_selected,
+                })
+            })
+            .collect();
+    if st.app_search.trim().is_empty() {
+        rows.sort_by_key(|row| !row.selected);
+    }
+    rows
 }
 
 fn build_connection_rows(snap: &UiSnapshot) -> Vec<ConnectionRowItem> {
@@ -510,8 +525,29 @@ pub fn sync_window_from_snapshot(
     window.set_vpn_state_label(SharedString::from(vpn_label));
     window.set_vpn_error_text(SharedString::from(vpn_err));
     window.set_uptime_text(SharedString::from(format_uptime(snap.uptime_secs)));
+    window.set_app_version(SharedString::from(APP_CURRENT_VERSION));
     window.set_core_version(SharedString::from(&snap.core_version));
     window.set_outbound_mode(mode_to_int(st.effective_mode));
+
+    let upd = &snap.update_state;
+    let upd_code = match upd.status {
+        UpdateStatus::Idle => 0,
+        UpdateStatus::Checking => 1,
+        UpdateStatus::Available => 2,
+        UpdateStatus::UpToDate => 3,
+        UpdateStatus::Downloading => 4,
+        UpdateStatus::ReadyToInstall => 5,
+        UpdateStatus::Error => 6,
+    };
+    window.set_update_status(upd_code);
+    window.set_update_latest_version(SharedString::from(&upd.latest_version));
+    window.set_update_size_text(SharedString::from(if upd.asset_size_bytes > 0 {
+        format_bytes(upd.asset_size_bytes)
+    } else {
+        String::new()
+    }));
+    window.set_update_progress_pct(i32::from(upd.download_progress_pct));
+    window.set_update_error_text(SharedString::from(&upd.error_message));
     window.set_down_speed_text(SharedString::from(format_speed(snap.down_bps)));
     window.set_up_speed_text(SharedString::from(format_speed(snap.up_bps)));
     window.set_core_ram_text(SharedString::from(format_bytes(snap.core_memory_bytes)));
@@ -1093,6 +1129,119 @@ pub fn wire_callbacks(
         let ctrl = Arc::clone(&controller);
         let platform = Arc::clone(&platform);
         let state = Arc::clone(&state);
+        window.on_apply_per_app_preset(move |preset_id| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let snap = ctrl.snapshot_clone();
+            let lang = state.lock().effective_config.language;
+
+            if preset_id != 3 && snap.installed_apps.is_empty() {
+                platform.load_installed_apps();
+                let msg = match lang {
+                    AppLanguage::En => "Loading installed apps, please try again shortly",
+                    AppLanguage::Ja => {
+                        "アプリ一覧を読み込み中です。しばらくしてから再試行してください"
+                    }
+                    AppLanguage::ZhCn => "正在加载已安装应用列表，请稍后重试",
+                };
+                show_local_notice(&w, &state, NoticeTone::Info, msg);
+                return;
+            }
+
+            match preset_id {
+                0 => {
+                    let selected = select_recommended_proxy_packages(&snap.installed_apps);
+                    let count = selected.len();
+                    mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                        cfg.per_app_mode = PerAppProxyMode::Allowlist;
+                        cfg.per_app_packages = selected;
+                    });
+                    sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+                    let msg = match lang {
+                        AppLanguage::En => {
+                            format!("Selected {count} proxy apps (Allowlist mode)")
+                        }
+                        AppLanguage::Ja => {
+                            format!("推奨プロキシアプリ {count} 件を選択（許可のみ）")
+                        }
+                        AppLanguage::ZhCn => {
+                            format!("已一键勾选 {count} 个需代理应用（仅代理选中）")
+                        }
+                    };
+                    show_local_notice(&w, &state, NoticeTone::Success, msg);
+                }
+                1 => {
+                    let bypassed = select_china_bypass_packages(&snap.installed_apps);
+                    let count = bypassed.len();
+                    mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                        cfg.per_app_mode = PerAppProxyMode::Disallowlist;
+                        cfg.per_app_packages = bypassed;
+                    });
+                    sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+                    let msg = match lang {
+                        AppLanguage::En => {
+                            format!("Selected {count} CN apps to bypass (Disallowlist mode)")
+                        }
+                        AppLanguage::Ja => {
+                            format!("国内アプリ {count} 件を除外選択（除外指定）")
+                        }
+                        AppLanguage::ZhCn => {
+                            format!("已一键勾选 {count} 个国内应用绕过代理（绕过选中）")
+                        }
+                    };
+                    show_local_notice(&w, &state, NoticeTone::Success, msg);
+                }
+                2 => {
+                    let visible_pkgs: Vec<String> = {
+                        let st = state.lock();
+                        build_installed_app_rows(&snap, &st)
+                            .into_iter()
+                            .map(|row| row.package_name.to_string())
+                            .collect()
+                    };
+                    let mut count = 0usize;
+                    mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                        let mut set: HashSet<String> = cfg.per_app_packages.drain(..).collect();
+                        for pkg in visible_pkgs {
+                            if !set.remove(&pkg) {
+                                set.insert(pkg);
+                            }
+                        }
+                        let mut next: Vec<String> = set.into_iter().collect();
+                        next.sort();
+                        count = next.len();
+                        cfg.per_app_packages = next;
+                    });
+                    sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+                    let msg = match lang {
+                        AppLanguage::En => format!("Inverted selection ({count} selected)"),
+                        AppLanguage::Ja => format!("選択を反転しました（{count} 件）"),
+                        AppLanguage::ZhCn => format!("已反选当前列表（共 {count} 项）"),
+                    };
+                    show_local_notice(&w, &state, NoticeTone::Info, msg);
+                }
+                _ => {
+                    mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                        cfg.per_app_packages.clear();
+                    });
+                    sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+                    let msg = match lang {
+                        AppLanguage::En => "Cleared all selected apps",
+                        AppLanguage::Ja => "選択をすべてクリアしました",
+                        AppLanguage::ZhCn => "已清空分应用勾选列表",
+                    };
+                    show_local_notice(&w, &state, NoticeTone::Info, msg);
+                }
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
         window.on_toggle_app_package(move |pkg| {
             if let Some(w) = weak.upgrade() {
                 let target = pkg.to_string();
@@ -1240,6 +1389,34 @@ pub fn wire_callbacks(
                     cfg.reduce_animations = enabled;
                 });
             }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_auto_check_update(move |enabled| {
+            if let Some(w) = weak.upgrade() {
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.auto_check_update = enabled;
+                });
+            }
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&controller);
+        window.on_check_app_update(move || {
+            ctrl.dispatch(CoreCommand::CheckAppUpdate { manual: true });
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&controller);
+        window.on_download_install_update(move || {
+            ctrl.dispatch(CoreCommand::DownloadAndInstallUpdate);
         });
     }
 

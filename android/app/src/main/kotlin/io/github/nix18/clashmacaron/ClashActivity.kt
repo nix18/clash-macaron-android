@@ -19,11 +19,14 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.os.SystemClock
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import io.github.nix18.clashmacaron.vpn.VpnIpc
 import io.github.nix18.clashmacaron.vpn.VpnState
@@ -35,6 +38,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -47,6 +51,7 @@ class ClashActivity : NativeActivity() {
         private const val REQ_VPN_CONSENT = 4001
         private const val REQ_PICK_YAML = 4002
         private const val REQ_POST_NOTIFICATIONS = 4003
+        private const val VPN_LAUNCH_GRACE_MS = 6000L
         private const val MAX_YAML_BYTES = 4 * 1024 * 1024 // 4 MiB
         private const val CLIPBOARD_TIMEOUT_MS = 1500L
         private const val COLOR_SYSTEM_BAR_LIGHT = 0xFFF7F3EC.toInt()
@@ -59,12 +64,21 @@ class ClashActivity : NativeActivity() {
     @Volatile
     private var pendingStartState: VpnState? = null
     @Volatile
+    private var consentPausedOnce: Boolean = false
+    @Volatile
+    private var vpnStartingUntilMs: Long = 0L
+    @Volatile
+    private var pendingInstallApkPath: String? = null
+    @Volatile
+    private var installPermissionPausedOnce: Boolean = false
+    @Volatile
     private var lastDarkMode: Boolean = false
     private var vpnStateReceiverRegistered = false
 
     private val vpnStateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != VpnIpc.ACTION_VPN_STATE) return
+            vpnStartingUntilMs = 0L
             val running = intent.getBooleanExtra(VpnIpc.EXTRA_RUNNING, false)
             val statusMessage = intent.getStringExtra(VpnIpc.EXTRA_STATUS_MESSAGE).orEmpty()
             val socketPath = intent.getStringExtra(VpnIpc.EXTRA_SOCKET_PATH).orEmpty()
@@ -106,10 +120,54 @@ class ClashActivity : NativeActivity() {
     override fun onResume() {
         super.onResume()
         safeNativeCall { NativeBridge.nativeOnLifecyclePause(false) }
+
+        val pendingApk = pendingInstallApkPath
+        if (pendingApk != null && installPermissionPausedOnce) {
+            pendingInstallApkPath = null
+            installPermissionPausedOnce = false
+            val canInstall = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                packageManager.canRequestPackageInstalls()
+            if (canInstall) {
+                val apkFile = File(pendingApk)
+                if (apkFile.isFile) {
+                    launchApkInstaller(apkFile)
+                }
+            }
+        }
+
+        val pendingVpn = pendingStartState
+        if (pendingVpn != null && consentPausedOnce) {
+            pendingStartState = null
+            consentPausedOnce = false
+            if (VpnService.prepare(this) == null) {
+                beginVpnLaunch(pendingVpn)
+                return
+            } else {
+                vpnStartingUntilMs = 0L
+                safeNativeCall {
+                    NativeBridge.nativeOnVpnStateChanged(
+                        false,
+                        "VPN permission denied",
+                        pendingVpn.socketPath,
+                        pendingVpn.secret,
+                        pendingVpn.mode,
+                        0L,
+                    )
+                }
+                return
+            }
+        }
+
         syncVpnStateToNative()
     }
 
     override fun onPause() {
+        if (pendingStartState != null) {
+            consentPausedOnce = true
+        }
+        if (pendingInstallApkPath != null) {
+            installPermissionPausedOnce = true
+        }
         safeNativeCall { NativeBridge.nativeOnLifecyclePause(true) }
         super.onPause()
     }
@@ -148,22 +206,30 @@ class ClashActivity : NativeActivity() {
         super.onActivityResult(requestCode, resultCode, data)
         when (requestCode) {
             REQ_VPN_CONSENT -> {
-                val pending = pendingStartState
-                pendingStartState = null
-                if (resultCode == RESULT_OK && pending != null) {
-                    launchVpnService(pending)
-                } else {
+                val pending = pendingStartState ?: return
+                val granted = resultCode == RESULT_OK || VpnService.prepare(this) == null
+                if (granted) {
+                    pendingStartState = null
+                    consentPausedOnce = false
+                    beginVpnLaunch(pending)
+                } else if (consentPausedOnce) {
+                    pendingStartState = null
+                    consentPausedOnce = false
+                    vpnStartingUntilMs = 0L
                     safeNativeCall {
                         NativeBridge.nativeOnVpnStateChanged(
                             false,
                             "VPN permission denied",
-                            pending?.socketPath.orEmpty(),
-                            pending?.secret.orEmpty(),
-                            pending?.mode.orEmpty(),
+                            pending.socketPath,
+                            pending.secret,
+                            pending.mode,
                             0L,
                         )
                     }
                 }
+                // Note: If `!consentPausedOnce`, some singleTask/OEM stacks emit an immediate
+                // spurious RESULT_CANCELED before the VPN dialog opens; keep `pendingStartState`
+                // intact so `onResume()` auto-starts after the user dismisses the dialog.
             }
             REQ_PICK_YAML -> {
                 val uri = if (resultCode == RESULT_OK) data?.data else null
@@ -194,6 +260,54 @@ class ClashActivity : NativeActivity() {
         return locale.toLanguageTag()
     }
 
+    fun getPrimaryAbi(): String = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+
+    fun installApkFile(apkPath: String): Boolean {
+        val sourceFile = File(apkPath)
+        if (!sourceFile.isFile) {
+            Log.w(TAG, "installApkFile: source APK not found at $apkPath")
+            return false
+        }
+
+        val updatesDir = File(cacheDir, "updates").apply { mkdirs() }
+        updatesDir.listFiles()?.forEach { child ->
+            if (child.isFile) {
+                child.delete()
+            }
+        }
+        val stagedFile = File(updatesDir, "clash-macaron-update.apk")
+        try {
+            sourceFile.copyTo(stagedFile, overwrite = true)
+        } catch (t: Throwable) {
+            Log.e(TAG, "installApkFile: failed to stage APK into cache/updates", t)
+            return false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {
+            pendingInstallApkPath = stagedFile.absolutePath
+            installPermissionPausedOnce = false
+            runOnUiThread {
+                try {
+                    val permIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    startActivity(permIntent)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed to open unknown app sources settings", t)
+                    pendingInstallApkPath = null
+                }
+            }
+            return false
+        }
+
+        pendingInstallApkPath = null
+        runOnUiThread {
+            launchApkInstaller(stagedFile)
+        }
+        return true
+    }
+
     fun requestStartVpn(
         configPath: String,
         socketPath: String,
@@ -217,12 +331,14 @@ class ClashActivity : NativeActivity() {
             ipv6 = ipv6,
             bypassLan = bypassLan,
             mixedPort = mixedPort,
+            mode = existing.mode,
         )
         VpnIpc.writeState(this, requested)
 
         val prepareIntent = VpnService.prepare(this)
         if (prepareIntent != null) {
             pendingStartState = requested
+            consentPausedOnce = false
             runOnUiThread {
                 try {
                     @Suppress("DEPRECATION")
@@ -230,6 +346,8 @@ class ClashActivity : NativeActivity() {
                 } catch (t: Throwable) {
                     Log.e(TAG, "Failed to launch VPN consent dialog", t)
                     pendingStartState = null
+                    consentPausedOnce = false
+                    vpnStartingUntilMs = 0L
                     safeNativeCall {
                         NativeBridge.nativeOnVpnStateChanged(
                             false,
@@ -245,11 +363,14 @@ class ClashActivity : NativeActivity() {
             return false
         }
 
-        launchVpnService(requested)
+        beginVpnLaunch(requested)
         return true
     }
 
     fun requestStopVpn() {
+        pendingStartState = null
+        consentPausedOnce = false
+        vpnStartingUntilMs = 0L
         val state = VpnIpc.readState(this)
         if (!VpnIpc.isVpnProcessAlive(this, state.pid, state.socketPath)) {
             val stopped = state.copy(
@@ -423,10 +544,34 @@ class ClashActivity : NativeActivity() {
     // Internal helpers
     // -------------------------------------------------------------------------
 
+    private fun beginVpnLaunch(state: VpnState) {
+        vpnStartingUntilMs = SystemClock.elapsedRealtime() + VPN_LAUNCH_GRACE_MS
+        launchVpnService(state)
+    }
+
+    private fun launchApkInstaller(apkFile: File) {
+        try {
+            val contentUri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                apkFile,
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(installIntent)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to launch Android APK installer for ${apkFile.absolutePath}", t)
+        }
+    }
+
     private fun launchVpnService(state: VpnState) {
         try {
             ContextCompat.startForegroundService(this, VpnIpc.buildStartIntent(this, state))
         } catch (t: Throwable) {
+            vpnStartingUntilMs = 0L
             Log.e(TAG, "Failed to start ClashVpnService", t)
             safeNativeCall {
                 NativeBridge.nativeOnVpnStateChanged(
@@ -455,6 +600,10 @@ class ClashActivity : NativeActivity() {
     private fun syncVpnStateToNative() {
         val state = VpnIpc.readState(this)
         val liveRunning = state.running && VpnIpc.isVpnProcessAlive(this, state.pid, state.socketPath)
+        if (!liveRunning && SystemClock.elapsedRealtime() < vpnStartingUntilMs) {
+            // Avoid overwriting an in-flight Connecting startup before `:vpn` finishes bootstrapping.
+            return
+        }
         val msg = if (liveRunning) state.statusMessage else getString(R.string.vpn_status_stopped)
         val startedAtMs = if (liveRunning) state.startedAtMs else 0L
         safeNativeCall {

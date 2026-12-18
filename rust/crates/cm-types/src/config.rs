@@ -349,6 +349,8 @@ pub struct AppConfig {
     pub ipv6: bool,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub auto_connect_on_boot: bool,
+    #[serde(default = "default_true", deserialize_with = "deserialize_null_true")]
+    pub auto_check_update: bool,
     #[serde(
         default = "default_mixed_port",
         deserialize_with = "deserialize_mixed_port"
@@ -382,6 +384,7 @@ impl Default for AppConfig {
             bypass_lan: true,
             ipv6: false,
             auto_connect_on_boot: false,
+            auto_check_update: true,
             mixed_port: default_mixed_port(),
             allow_lan: false,
             delay_test_url: default_delay_test_url(),

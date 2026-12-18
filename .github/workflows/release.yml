@@ -181,7 +181,7 @@ jobs:
             -o ../android/app/src/main/jniLibs \
             build -p cm-android --release
 
-      - name: Configure Android release signing keystore (secret or ephemeral fallback)
+      - name: Configure Android release signing keystore (persistent secret required on tags)
         id: signing
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -190,12 +190,19 @@ jobs:
           SECRET_KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [[ -n "${ANDROID_KEYSTORE_BASE64}" ]]; then
+            if [[ -z "${SECRET_STORE_PASS}" || -z "${SECRET_KEY_ALIAS}" || -z "${SECRET_KEY_PASS}" ]]; then
+              echo "::error::ANDROID_KEYSTORE_BASE64 is set, but password or alias secret is missing."
+              exit 1
+            fi
             echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release.keystore"
             echo "KEYSTORE_FILE=${RUNNER_TEMP}/release.keystore" >> "$GITHUB_ENV"
             echo "KEYSTORE_PASSWORD=${SECRET_STORE_PASS}" >> "$GITHUB_ENV"
             echo "KEY_ALIAS=${SECRET_KEY_ALIAS}" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=${SECRET_KEY_PASS}" >> "$GITHUB_ENV"
             echo "signed=secret" >> "$GITHUB_OUTPUT"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "::error::Persistent ANDROID_KEYSTORE_BASE64 secret is required for tagged releases to prevent Android upgrade signature conflicts."
+            exit 1
           else
             EPHEMERAL_PASS="clash-macaron-ci-signing-key"
             keytool -genkeypair -v \
@@ -235,8 +242,8 @@ jobs:
       - name: Verify APK signatures & 16KB ELF alignment on ALL release APKs
         run: |
           TAG="${{ steps.meta.outputs.tag }}"
-          "${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose "release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
-          "${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose "release-dist/clash-macaron-android-${TAG}-x86_64.apk"
+          "${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
+          "${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "release-dist/clash-macaron-android-${TAG}-x86_64.apk"
           bash scripts/verify_elf_16kb.sh "release-dist/clash-macaron-android-${TAG}-arm64-v8a.apk"
           bash scripts/verify_elf_16kb.sh "release-dist/clash-macaron-android-${TAG}-x86_64.apk"
 

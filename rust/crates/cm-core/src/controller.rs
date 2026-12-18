@@ -22,10 +22,26 @@ use tokio::sync::{mpsc, watch};
 
 const TELEMETRY_INTERVAL: Duration = Duration::from_secs(1);
 
-/// Platform hook implemented by `cm-android` (`VpnService` JNI bridge) to start/stop the Mihomo core.
+/// Platform hook implemented by `cm-android` (`VpnService` JNI bridge) to start/stop the Mihomo core
+/// and handle Android-specific updater integration (ABI query & `FileProvider` APK install).
 pub trait VpnBackend: Send + Sync + 'static {
     fn start_vpn(&self, compiled_config_path: &Path, ipc_secret: &str) -> Result<()>;
     fn stop_vpn(&self) -> Result<()>;
+
+    fn primary_abi(&self) -> Option<String> {
+        None
+    }
+
+    /// Launches Android Package Installer for a verified APK file.
+    /// Returns `Ok(true)` if the installer UI was opened immediately, or `Ok(false)` if awaiting
+    /// Android's "Install unknown apps" permission flow.
+    fn install_apk(&self, _apk_path: &Path) -> Result<bool> {
+        Ok(false)
+    }
+
+    fn auto_update_enabled(&self) -> bool {
+        true
+    }
 }
 
 pub(crate) struct SharedState {
@@ -39,6 +55,8 @@ pub(crate) struct SharedState {
     pub(crate) profile_cfg: Mutex<ProfileConfig>,
     pub(crate) mihomo_cfg: Mutex<ControledMihomoConfig>,
     pub(crate) selected_nodes: Mutex<dirs::SelectedNodesMap>,
+    pub(crate) delay_cache: Mutex<dirs::DelayCacheMap>,
+    pub(crate) update_busy: AtomicBool,
     pub(crate) pending_apply_saved_selections: AtomicBool,
     pub(crate) last_buffered_log_seq: AtomicU64,
     pub(crate) using_buffered_logs: AtomicBool,
@@ -179,6 +197,71 @@ impl SharedState {
             .unwrap_or_default()
     }
 
+    pub(crate) fn record_tested_delays(
+        &self,
+        tested: &std::collections::HashMap<String, Option<u32>>,
+        persist: bool,
+    ) {
+        if tested.is_empty() && !persist {
+            return;
+        }
+        let now = profile::now_unix_secs();
+        let mut cache = self.delay_cache.lock();
+        for (name, &delay_opt) in tested {
+            cache.insert(
+                name.clone(),
+                dirs::CachedDelayEntry {
+                    delay_ms: delay_opt,
+                    alive: delay_opt.is_some(),
+                    updated_at: now,
+                },
+            );
+        }
+        if persist {
+            cache.retain(|_, entry| {
+                now.saturating_sub(entry.updated_at) <= dirs::DELAY_CACHE_TTL_SECS
+            });
+            let _ = dirs::save_delay_cache(&self.data_dir, &cache);
+        }
+    }
+
+    /// Merges live Mihomo delay history with our cached offline/prior measurements so
+    /// connecting the VPN, switching outbound modes, or refreshing never wipes tested delays.
+    pub(crate) fn merge_and_record_delays(&self, groups: &mut [cm_types::ProxyGroupView]) {
+        let now = profile::now_unix_secs();
+        let mut cache = self.delay_cache.lock();
+        let mut cache_updated = false;
+        for g in groups.iter_mut() {
+            for node in &mut g.all {
+                if node.delay_ms.is_some() {
+                    let prev = cache.get(&node.name).copied();
+                    if prev.map(|p| (p.delay_ms, p.alive)) != Some((node.delay_ms, node.alive)) {
+                        cache.insert(
+                            node.name.clone(),
+                            dirs::CachedDelayEntry {
+                                delay_ms: node.delay_ms,
+                                alive: node.alive,
+                                updated_at: now,
+                            },
+                        );
+                        cache_updated = true;
+                    }
+                } else if let Some(entry) = cache.get(&node.name).copied() {
+                    if now.saturating_sub(entry.updated_at) <= dirs::DELAY_CACHE_TTL_SECS {
+                        node.delay_ms = entry.delay_ms;
+                        node.alive = entry.alive;
+                    }
+                }
+            }
+        }
+        if cache_updated {
+            cache.retain(|_, entry| {
+                now.saturating_sub(entry.updated_at) <= dirs::DELAY_CACHE_TTL_SECS
+            });
+            let _ = dirs::save_delay_cache(&self.data_dir, &cache);
+        }
+    }
+
     pub(crate) fn refresh_offline_preview(&self) {
         let (mut groups, rules) = match self.active_profile_raw_yaml() {
             Some(raw) => factory::extract_preview_from_yaml(&raw).unwrap_or_default(),
@@ -194,17 +277,27 @@ impl SharedState {
                 }
             }
         }
+        self.merge_and_record_delays(&mut groups);
         let (profiles_items, active_id) = {
             let pcfg = self.profile_cfg.lock();
             (pcfg.items.clone(), pcfg.current.clone())
         };
         {
             let mut snap = self.snapshot.write();
+            let structure_changed = snap.groups.len() != groups.len()
+                || snap
+                    .groups
+                    .iter()
+                    .zip(groups.iter())
+                    .any(|(old, new)| old.name != new.name || old.hidden != new.hidden);
             snap.profiles = Arc::new(profiles_items);
             snap.active_profile_id = active_id;
             snap.groups = Arc::new(groups);
             snap.rules = Arc::new(rules);
-            snap.groups_structure_epoch = snap.groups_structure_epoch.saturating_add(1);
+            if structure_changed {
+                snap.groups_structure_epoch = snap.groups_structure_epoch.saturating_add(1);
+            }
+            snap.delay_update_seq = snap.delay_update_seq.saturating_add(1);
         }
         self.notify_ui();
     }
@@ -296,9 +389,11 @@ impl SharedState {
         let logs_res = client.get_buffered_logs().await;
 
         let mut updated = configs_res.is_ok();
-        if let Ok(ref groups) = proxies_res {
-            self.record_live_group_selections(groups);
-        }
+        let proxies_res = proxies_res.map(|mut groups| {
+            self.record_live_group_selections(&groups);
+            self.merge_and_record_delays(&mut groups);
+            groups
+        });
         {
             let mut snap = self.snapshot.write();
             if let Ok(ver) = version_res {
@@ -306,8 +401,17 @@ impl SharedState {
                 updated = true;
             }
             if let Ok(groups) = proxies_res {
+                let structure_changed = snap.groups.len() != groups.len()
+                    || snap
+                        .groups
+                        .iter()
+                        .zip(groups.iter())
+                        .any(|(old, new)| old.name != new.name || old.hidden != new.hidden);
                 snap.groups = Arc::new(groups);
-                snap.groups_structure_epoch = snap.groups_structure_epoch.saturating_add(1);
+                if structure_changed {
+                    snap.groups_structure_epoch = snap.groups_structure_epoch.saturating_add(1);
+                }
+                snap.delay_update_seq = snap.delay_update_seq.saturating_add(1);
                 updated = true;
             }
             if let Ok(rules) = rules_res {
@@ -390,6 +494,7 @@ impl CoreController {
         let (profile_cfg, profile_warn) =
             load_or_recover_yaml::<ProfileConfig>(&dirs::profile_config_path(&data_dir));
         let selected_nodes = dirs::load_selected_nodes(&data_dir);
+        let delay_cache = dirs::load_delay_cache(&data_dir, profile::now_unix_secs());
 
         let initial_snap = UiSnapshot {
             outbound_mode: mihomo_cfg.mode,
@@ -412,6 +517,8 @@ impl CoreController {
             profile_cfg: Mutex::new(profile_cfg),
             mihomo_cfg: Mutex::new(mihomo_cfg),
             selected_nodes: Mutex::new(selected_nodes),
+            delay_cache: Mutex::new(delay_cache),
+            update_busy: AtomicBool::new(false),
             pending_apply_saved_selections: AtomicBool::new(false),
             last_buffered_log_seq: AtomicU64::new(0),
             using_buffered_logs: AtomicBool::new(false),
@@ -440,9 +547,22 @@ impl CoreController {
         });
 
         let tel_shared = Arc::clone(&shared);
+        let auto_stop_rx = stop_rx.clone();
         handle.spawn(async move {
             run_telemetry_loop(tel_shared, stop_rx).await;
         });
+
+        if shared
+            .backend
+            .as_ref()
+            .is_some_and(|b| b.auto_update_enabled())
+        {
+            let auto_shared = Arc::clone(&shared);
+            let auto_cmd_tx = cmd_tx.clone();
+            handle.spawn(async move {
+                run_startup_auto_update_check(auto_shared, auto_cmd_tx, auto_stop_rx).await;
+            });
+        }
 
         Self {
             shared,
@@ -814,6 +934,29 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
     }
 }
 
+async fn run_startup_auto_update_check(
+    shared: Arc<SharedState>,
+    cmd_tx: mpsc::UnboundedSender<CoreCommand>,
+    mut stop_rx: watch::Receiver<bool>,
+) {
+    tokio::select! {
+        _ = tokio::time::sleep(Duration::from_secs(4)) => {}
+        _ = stop_rx.changed() => return,
+    }
+    if *stop_rx.borrow() {
+        return;
+    }
+    if !shared.snapshot.read().app_config.auto_check_update {
+        return;
+    }
+    let now = profile::now_unix_secs();
+    let last_check = dirs::load_last_update_check_secs(&shared.data_dir);
+    if last_check > 0 && now.saturating_sub(last_check) < crate::updater::AUTO_CHECK_INTERVAL_SECS {
+        return;
+    }
+    let _ = cmd_tx.send(CoreCommand::CheckAppUpdate { manual: false });
+}
+
 async fn run_command_loop(
     shared: Arc<SharedState>,
     mut cmd_rx: mpsc::UnboundedReceiver<CoreCommand>,
@@ -877,6 +1020,12 @@ async fn run_command_loop(
             }
             CoreCommand::UpdateAppConfig(cfg) => {
                 controller_ops::handle_update_app_config(&shared, cfg).await;
+            }
+            CoreCommand::CheckAppUpdate { manual } => {
+                controller_ops::spawn_check_app_update(Arc::clone(&shared), manual, &handle);
+            }
+            CoreCommand::DownloadAndInstallUpdate => {
+                controller_ops::spawn_download_and_install_update(Arc::clone(&shared), &handle);
             }
             CoreCommand::RefreshAll => controller_ops::handle_refresh_all(&shared).await,
         }
@@ -1582,6 +1731,157 @@ rules:
 
         ctrl2.shutdown();
         server.abort();
+        let _ = fs::remove_dir_all(&data_dir);
+    }
+
+    #[tokio::test]
+    async fn offline_delay_cache_survives_connect_and_disconnect() {
+        let data_dir = temp_data_dir("delay_cache");
+
+        // Bind a local TCP listener so offline TCP RTT probe succeeds deterministically.
+        let echo = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let echo_port = echo.local_addr().unwrap().port();
+        let echo_task =
+            tokio::spawn(async move { while let Ok((_sock, _)) = echo.accept().await {} });
+
+        let sample_yaml = format!(
+            r#"
+proxies:
+  - name: "🇭🇰 HK Cached"
+    type: ss
+    server: 127.0.0.1
+    port: {echo_port}
+  - name: "🇯🇵 JP Live"
+    type: ss
+    server: 127.0.0.1
+    port: {echo_port}
+proxy-groups:
+  - name: "Proxy"
+    type: select
+    proxies:
+      - "🇭🇰 HK Cached"
+      - "🇯🇵 JP Live"
+rules:
+  - MATCH,Proxy
+"#
+        );
+
+        let ctrl = CoreController::new(data_dir.clone(), tokio::runtime::Handle::current());
+        ctrl.dispatch(CoreCommand::ImportProfileYaml {
+            name: "CacheTest".to_string(),
+            yaml: sample_yaml,
+        });
+        for _ in 0..40 {
+            if !ctrl.snapshot_clone().groups.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+
+        // Run offline delay test before VPN connects.
+        ctrl.dispatch(CoreCommand::TestNodeDelay {
+            group: "Proxy".to_string(),
+            node: "🇭🇰 HK Cached".to_string(),
+        });
+        for _ in 0..40 {
+            if ctrl.snapshot_clone().groups[0].all[0].delay_ms.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        let offline_delay = ctrl.snapshot_clone().groups[0].all[0]
+            .delay_ms
+            .expect("offline delay measured");
+        assert!(offline_delay >= 1);
+
+        // Connect to a fresh live Mihomo mock whose `/proxies` has empty history for HK Cached
+        // and a fresh live delay (88ms) for JP Live.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut sock, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let body = if first_line.starts_with("GET /version ") {
+                        r#"{"version":"v1.19.35"}"#
+                    } else if first_line.starts_with("GET /configs ") {
+                        r#"{"mode":"rule"}"#
+                    } else if first_line.starts_with("GET /proxies ") {
+                        r#"{"proxies":{"Proxy":{"name":"Proxy","type":"Selector","now":"🇭🇰 HK Cached","all":["🇭🇰 HK Cached","🇯🇵 JP Live"]},"🇭🇰 HK Cached":{"name":"🇭🇰 HK Cached","type":"Shadowsocks","alive":true,"udp":true,"history":[]},"🇯🇵 JP Live":{"name":"🇯🇵 JP Live","type":"Shadowsocks","alive":true,"udp":true,"history":[{"delay":88}]}}}"#
+                    } else if first_line.starts_with("GET /rules ") {
+                        r#"{"rules":[]}"#
+                    } else if first_line.starts_with("GET /connections ") {
+                        r#"{"downloadTotal":0,"uploadTotal":0,"connections":[]}"#
+                    } else if first_line.starts_with("GET /cm-logs ") {
+                        r#"{"seq":0,"logs":[]}"#
+                    } else {
+                        "{}"
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        ctrl.attach_live_core(IpcEndpoint::Http(format!("http://{addr}")), None);
+        for _ in 0..60 {
+            let s = ctrl.snapshot_clone();
+            if s.core_version == "v1.19.35" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+
+        let live_snap = ctrl.snapshot_clone();
+        let hk_live = live_snap.groups[0]
+            .all
+            .iter()
+            .find(|n| n.name == "🇭🇰 HK Cached")
+            .unwrap();
+        let jp_live = live_snap.groups[0]
+            .all
+            .iter()
+            .find(|n| n.name == "🇯🇵 JP Live")
+            .unwrap();
+        assert_eq!(
+            hk_live.delay_ms,
+            Some(offline_delay),
+            "previously tested delay cache must not vanish after connecting"
+        );
+        assert_eq!(jp_live.delay_ms, Some(88));
+
+        // Disconnecting back to offline preview must retain BOTH delays as well.
+        ctrl.detach_live_core(None);
+        let offline_after = ctrl.snapshot_clone();
+        assert_eq!(
+            offline_after.groups[0]
+                .all
+                .iter()
+                .find(|n| n.name == "🇭🇰 HK Cached")
+                .unwrap()
+                .delay_ms,
+            Some(offline_delay)
+        );
+        assert_eq!(
+            offline_after.groups[0]
+                .all
+                .iter()
+                .find(|n| n.name == "🇯🇵 JP Live")
+                .unwrap()
+                .delay_ms,
+            Some(88)
+        );
+
+        ctrl.shutdown();
+        server.abort();
+        echo_task.abort();
         let _ = fs::remove_dir_all(&data_dir);
     }
 }

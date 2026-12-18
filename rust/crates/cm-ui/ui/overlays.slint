@@ -7,6 +7,7 @@ import { MacaronCard, MacaronBadge, MacaronButton, MacaronChip, MacaronSwitch, M
 import { IconClose, IconRefresh } from "icons.slint";
 
 export component PerAppOverlay inherits Rectangle {
+    in property <int> per-app-mode: 0; // 0=All, 1=Allowlist, 2=Disallowlist
     in property <int> selected-count: 0;
     in-out property <string> search-query: "";
     in property <bool> show-system: false;
@@ -16,6 +17,7 @@ export component PerAppOverlay inherits Rectangle {
     callback search-changed(string);
     callback toggle-show-system();
     callback reload-apps();
+    callback apply-preset(int); // 0=Smart Proxy (Allowlist), 1=Bypass CN (Disallowlist), 2=Invert visible, 3=Clear
     callback toggle-app(string);
 
     background: Theme.bg-canvas;
@@ -40,10 +42,10 @@ export component PerAppOverlay inherits Rectangle {
             alignment: space-between;
 
             HorizontalLayout {
-                spacing: 8px;
+                spacing: 6px;
                 Text {
                     text: I18n.per-app-title;
-                    font-size: 17px;
+                    font-size: 16.5px;
                     font-weight: 700;
                     color: Theme.text-primary;
                     vertical-alignment: center;
@@ -51,8 +53,17 @@ export component PerAppOverlay inherits Rectangle {
                 VerticalLayout {
                     alignment: center;
                     MacaronBadge {
+                        text: root.per-app-mode == 1 ? I18n.per-app-allow
+                            : root.per-app-mode == 2 ? I18n.per-app-disallow
+                            : I18n.per-app-all;
+                        hue: root.per-app-mode == 1 ? 0 : root.per-app-mode == 2 ? 2 : 5;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    MacaronBadge {
                         text: "" + root.selected-count;
-                        hue: 0;
+                        hue: 4;
                     }
                 }
             }
@@ -85,13 +96,40 @@ export component PerAppOverlay inherits Rectangle {
             edited(val) => { root.search-changed(val); }
         }
 
+        // Row 1: One-tap Smart Presets (Smart Proxy -> Allowlist / Bypass CN -> Disallowlist)
         HorizontalLayout {
             height: Theme.tap-min;
             vertical-stretch: 0;
             spacing: 8px;
-            alignment: space-between;
+
+            MacaronButton {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: I18n.btn-smart-proxy-apps;
+                style: 4;
+                acc-label: "btn-smart-proxy-apps";
+                clicked => { root.apply-preset(0); }
+            }
+
+            MacaronButton {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                text: I18n.btn-bypass-cn-apps;
+                style: 1;
+                acc-label: "btn-bypass-cn-apps";
+                clicked => { root.apply-preset(1); }
+            }
+        }
+
+        // Row 2: System filter + Invert + Clear + Reload
+        HorizontalLayout {
+            height: Theme.tap-min;
+            vertical-stretch: 0;
+            spacing: 6px;
 
             MacaronChip {
+                horizontal-stretch: 1;
+                min-width: 0px;
                 text: I18n.show-system-apps;
                 active: root.show-system;
                 hue: 2;
@@ -99,13 +137,37 @@ export component PerAppOverlay inherits Rectangle {
                 clicked => { root.toggle-show-system(); }
             }
 
-            MacaronButton {
-                text: I18n.btn-refresh;
-                style: 2;
-                acc-label: "btn-reload-apps";
-                clicked => { root.reload-apps(); }
+            MacaronChip {
+                text: I18n.btn-invert-apps;
+                active: false;
+                hue: 1;
+                acc-label: "btn-invert-apps";
+                clicked => { root.apply-preset(2); }
+            }
+
+            MacaronChip {
+                text: I18n.btn-clear-apps;
+                active: false;
+                hue: 3;
+                acc-label: "btn-clear-apps";
+                clicked => { root.apply-preset(3); }
+            }
+
+            Rectangle {
+                width: Theme.tap-min;
+                height: Theme.tap-min;
+                border-radius: 12px;
+                background: Theme.bg-card;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+                accessible-role: button;
+                accessible-label: "btn-reload-apps";
+                accessible-action-default => { root.reload-apps(); }
+                TouchArea { clicked => { root.reload-apps(); } }
                 IconRefresh {
-                    size: 14px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    size: 16px;
                     color: Theme.text-primary;
                 }
             }

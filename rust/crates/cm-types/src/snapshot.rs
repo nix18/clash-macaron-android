@@ -243,6 +243,33 @@ pub struct NoticeBanner {
     pub auto_dismiss_secs: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum UpdateStatus {
+    #[default]
+    Idle,
+    Checking,
+    Available,
+    UpToDate,
+    Downloading,
+    ReadyToInstall,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct UpdateStateView {
+    pub status: UpdateStatus,
+    pub current_version: String,
+    pub latest_version: String,
+    pub release_notes: String,
+    pub asset_name: String,
+    pub download_url: String,
+    pub sha256_url: Option<String>,
+    pub asset_size_bytes: u64,
+    pub download_progress_pct: u8,
+    pub downloaded_apk_path: Option<String>,
+    pub error_message: String,
+}
+
 /// Shared UI state snapshot backed by `Arc`-wrapped collections for cheap UI diffing.
 #[derive(Debug, Clone)]
 pub struct UiSnapshot {
@@ -266,6 +293,7 @@ pub struct UiSnapshot {
     pub active_notice: Option<NoticeBanner>,
     pub app_config: AppConfig,
     pub outbound_mode: OutboundMode,
+    pub update_state: UpdateStateView,
 }
 
 impl Default for UiSnapshot {
@@ -291,6 +319,10 @@ impl Default for UiSnapshot {
             active_notice: None,
             app_config: AppConfig::default(),
             outbound_mode: OutboundMode::Rule,
+            update_state: UpdateStateView {
+                current_version: env!("CARGO_PKG_VERSION").to_string(),
+                ..UpdateStateView::default()
+            },
         }
     }
 }
@@ -334,6 +366,10 @@ pub enum CoreCommand {
     CloseConnection(String),
     CloseAllConnections,
     UpdateAppConfig(AppConfig),
+    CheckAppUpdate {
+        manual: bool,
+    },
+    DownloadAndInstallUpdate,
     RefreshAll,
     DismissNotice,
     Shutdown,

@@ -192,6 +192,18 @@ pub fn selected_nodes_path(data_dir: &Path) -> PathBuf {
     data_dir.join("selected_nodes.yaml")
 }
 
+pub fn delay_cache_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("delay_cache.yaml")
+}
+
+pub fn updates_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("updates")
+}
+
+pub fn update_check_ts_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("update_check_ts.txt")
+}
+
 pub fn profile_config_path(data_dir: &Path) -> PathBuf {
     data_dir.join("profile.yaml")
 }
@@ -293,6 +305,42 @@ pub fn load_selected_nodes(data_dir: &Path) -> SelectedNodesMap {
 
 pub fn save_selected_nodes(data_dir: &Path, map: &SelectedNodesMap) -> Result<()> {
     save_yaml(&selected_nodes_path(data_dir), map)
+}
+
+pub const DELAY_CACHE_TTL_SECS: u64 = 1800; // 30 minutes
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CachedDelayEntry {
+    pub delay_ms: Option<u32>,
+    pub alive: bool,
+    pub updated_at: u64,
+}
+
+pub type DelayCacheMap = std::collections::BTreeMap<String, CachedDelayEntry>;
+
+pub fn load_delay_cache(data_dir: &Path, now_secs: u64) -> DelayCacheMap {
+    let path = delay_cache_path(data_dir);
+    let Ok(raw) = fs::read_to_string(&path) else {
+        return DelayCacheMap::new();
+    };
+    let mut map: DelayCacheMap = serde_yaml_ng::from_str(&raw).unwrap_or_default();
+    map.retain(|_, entry| now_secs.saturating_sub(entry.updated_at) <= DELAY_CACHE_TTL_SECS);
+    map
+}
+
+pub fn save_delay_cache(data_dir: &Path, map: &DelayCacheMap) -> Result<()> {
+    save_yaml(&delay_cache_path(data_dir), map)
+}
+
+pub fn load_last_update_check_secs(data_dir: &Path) -> u64 {
+    fs::read_to_string(update_check_ts_path(data_dir))
+        .ok()
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .unwrap_or(0)
+}
+
+pub fn save_last_update_check_secs(data_dir: &Path, ts_secs: u64) -> Result<()> {
+    atomic_write_str(&update_check_ts_path(data_dir), &ts_secs.to_string())
 }
 
 #[cfg(test)]

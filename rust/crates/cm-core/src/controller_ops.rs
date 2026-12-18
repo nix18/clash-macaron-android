@@ -315,6 +315,11 @@ fn flush_pending_delays(
     group_progress: Option<(&str, usize, bool)>,
     pending: &mut HashMap<String, Option<u32>>,
 ) {
+    let persist = match group_progress {
+        None => true,
+        Some((_, _, still_testing)) => !still_testing,
+    };
+    shared.record_tested_delays(pending, persist);
     {
         let mut snap = shared.snapshot.write();
         let groups = Arc::make_mut(&mut snap.groups);
@@ -736,6 +741,255 @@ pub(crate) async fn handle_refresh_all(shared: &SharedState) {
         let _ = shared.sync_live_from_client(&client).await;
     } else {
         shared.refresh_offline_preview();
+    }
+}
+
+pub(crate) fn spawn_check_app_update(
+    shared: Arc<SharedState>,
+    manual: bool,
+    handle: &tokio::runtime::Handle,
+) {
+    if shared
+        .update_busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    if manual {
+        {
+            let mut snap = shared.snapshot.write();
+            snap.update_state.status = cm_types::UpdateStatus::Checking;
+            snap.update_state.error_message.clear();
+        }
+        shared.notify_ui();
+    }
+
+    handle.spawn(async move {
+        let mixed_port = {
+            let snap = shared.snapshot.read();
+            if snap.vpn_state.is_running() {
+                snap.app_config.mixed_port
+            } else {
+                0
+            }
+        };
+        let abi_override = shared.backend.as_ref().and_then(|b| b.primary_abi());
+        let abi = crate::updater::detect_target_abi(abi_override.as_deref());
+
+        let result = crate::updater::check_latest_release(
+            crate::updater::RELEASES_LATEST_URL,
+            crate::updater::APP_CURRENT_VERSION,
+            abi,
+            mixed_port,
+        )
+        .await;
+
+        let _ = dirs::save_last_update_check_secs(&shared.data_dir, profile::now_unix_secs());
+
+        match result {
+            Ok(info) => {
+                let mut notice: Option<(NoticeTone, String, u32)> = None;
+                {
+                    let mut snap = shared.snapshot.write();
+                    snap.update_state.current_version = info.current_version.clone();
+                    snap.update_state.latest_version = info.latest_version.clone();
+                    snap.update_state.release_notes = info.release_notes;
+                    snap.update_state.asset_name = info.asset_name;
+                    snap.update_state.download_url = info.download_url;
+                    snap.update_state.sha256_url = info.sha256_url;
+                    snap.update_state.asset_size_bytes = info.asset_size_bytes;
+                    snap.update_state.download_progress_pct = 0;
+                    snap.update_state.downloaded_apk_path = None;
+                    snap.update_state.error_message.clear();
+
+                    if info.is_newer {
+                        snap.update_state.status = cm_types::UpdateStatus::Available;
+                        notice = Some((
+                            NoticeTone::Info,
+                            format!(
+                                "New version {} available — open Settings to update",
+                                info.latest_version
+                            ),
+                            6,
+                        ));
+                    } else {
+                        snap.update_state.status = cm_types::UpdateStatus::UpToDate;
+                        if manual {
+                            notice = Some((
+                                NoticeTone::Success,
+                                format!("Already up to date (v{})", info.current_version),
+                                4,
+                            ));
+                        }
+                    }
+                }
+                if let Some((tone, msg, secs)) = notice {
+                    shared.post_notice(tone, msg, secs);
+                } else {
+                    shared.notify_ui();
+                }
+            }
+            Err(err) => {
+                if manual {
+                    let msg = format!("Update check failed: {err}");
+                    {
+                        let mut snap = shared.snapshot.write();
+                        snap.update_state.status = cm_types::UpdateStatus::Error;
+                        snap.update_state.error_message = msg.clone();
+                    }
+                    shared.post_notice(NoticeTone::Error, msg, 5);
+                } else {
+                    tracing::debug!(%err, "silent background update check failed");
+                }
+            }
+        }
+
+        shared.update_busy.store(false, Ordering::Release);
+    });
+}
+
+pub(crate) fn spawn_download_and_install_update(
+    shared: Arc<SharedState>,
+    handle: &tokio::runtime::Handle,
+) {
+    // If we already verified and downloaded this exact APK, re-invoke the installer directly.
+    let existing_ready = {
+        let snap = shared.snapshot.read();
+        if snap.update_state.status == cm_types::UpdateStatus::ReadyToInstall {
+            snap.update_state
+                .downloaded_apk_path
+                .as_ref()
+                .map(std::path::PathBuf::from)
+                .filter(|p| p.is_file())
+        } else {
+            None
+        }
+    };
+    if let Some(apk_path) = existing_ready {
+        trigger_apk_installer(&shared, &apk_path);
+        return;
+    }
+
+    if shared
+        .update_busy
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return;
+    }
+
+    let (download_url, sha256_url, asset_name, expected_size, mixed_port) = {
+        let mut snap = shared.snapshot.write();
+        if snap.update_state.download_url.trim().is_empty() {
+            shared.update_busy.store(false, Ordering::Release);
+            return;
+        }
+        snap.update_state.status = cm_types::UpdateStatus::Downloading;
+        snap.update_state.download_progress_pct = 0;
+        snap.update_state.error_message.clear();
+        let port = if snap.vpn_state.is_running() {
+            snap.app_config.mixed_port
+        } else {
+            0
+        };
+        (
+            snap.update_state.download_url.clone(),
+            snap.update_state.sha256_url.clone(),
+            snap.update_state.asset_name.clone(),
+            snap.update_state.asset_size_bytes,
+            port,
+        )
+    };
+    shared.notify_ui();
+
+    handle.spawn(async move {
+        let safe_name = dirs::validate_safe_id(&asset_name)
+            .unwrap_or("clash-macaron-update.apk")
+            .to_string();
+        let dest_path = dirs::updates_dir(&shared.data_dir).join(safe_name);
+        let progress_shared = Arc::clone(&shared);
+        let mut last_notify = Instant::now() - Duration::from_secs(1);
+
+        let dl_res = crate::updater::download_and_verify_apk(
+            &download_url,
+            sha256_url.as_deref(),
+            &asset_name,
+            expected_size,
+            &dest_path,
+            mixed_port,
+            |pct| {
+                let now = Instant::now();
+                if pct == 100
+                    || pct == 0
+                    || now.duration_since(last_notify) >= Duration::from_millis(250)
+                {
+                    last_notify = now;
+                    progress_shared
+                        .snapshot
+                        .write()
+                        .update_state
+                        .download_progress_pct = pct;
+                    progress_shared.notify_ui();
+                }
+            },
+        )
+        .await;
+
+        match dl_res {
+            Ok(verified_path) => {
+                {
+                    let mut snap = shared.snapshot.write();
+                    snap.update_state.status = cm_types::UpdateStatus::ReadyToInstall;
+                    snap.update_state.download_progress_pct = 100;
+                    snap.update_state.downloaded_apk_path =
+                        Some(verified_path.to_string_lossy().into_owned());
+                    snap.update_state.error_message.clear();
+                }
+                shared.notify_ui();
+                trigger_apk_installer(&shared, &verified_path);
+            }
+            Err(err) => {
+                let msg = format!("Update download failed: {err}");
+                {
+                    let mut snap = shared.snapshot.write();
+                    snap.update_state.status = cm_types::UpdateStatus::Error;
+                    snap.update_state.error_message = msg.clone();
+                }
+                shared.post_notice(NoticeTone::Error, msg, 6);
+            }
+        }
+
+        shared.update_busy.store(false, Ordering::Release);
+    });
+}
+
+fn trigger_apk_installer(shared: &SharedState, apk_path: &std::path::Path) {
+    let Some(ref backend) = shared.backend else {
+        shared.post_notice(
+            NoticeTone::Success,
+            format!("Verified APK saved at {}", apk_path.display()),
+            5,
+        );
+        return;
+    };
+    match backend.install_apk(apk_path) {
+        Ok(true) => shared.post_notice(
+            NoticeTone::Success,
+            "SHA-256 verified — opening Android installer...",
+            5,
+        ),
+        Ok(false) => shared.post_notice(
+            NoticeTone::Info,
+            "Allow 'Install unknown apps', then return to install update",
+            7,
+        ),
+        Err(err) => shared.post_notice(
+            NoticeTone::Error,
+            format!("Failed to launch installer: {err}"),
+            6,
+        ),
     }
 }
 

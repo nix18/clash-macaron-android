@@ -10,7 +10,7 @@ pub use palette::{wcag_contrast_ratio, MacaronAccent, MacaronColor, MacaronPalet
 pub use snapshot::{
     ConnectionView, CoreCommand, DelayTier, InstalledAppInfo, LogEntry, LogLevel, NoticeBanner,
     NoticeTone, ProxyGroupView, ProxyNodeView, RouteHop, RoutePreviewResult, RuleView,
-    TrafficPoint, UiSnapshot, VpnRuntimeState,
+    TrafficPoint, UiSnapshot, UpdateStateView, UpdateStatus, VpnRuntimeState,
 };
 
 const REGIONAL_INDICATOR_START: u32 = 0x1F1E6;

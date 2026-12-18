@@ -130,6 +130,31 @@ impl AndroidBridge {
             .unwrap_or_else(|_| "zh-CN".to_string())
     }
 
+    pub fn primary_abi(&self) -> Option<String> {
+        self.call_string_no_args("getPrimaryAbi")
+            .ok()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    pub fn install_apk_file(&self, apk_path: &str) -> Result<bool> {
+        self.with_env(|env, obj| {
+            let j_path = env
+                .new_string(apk_path)
+                .context("allocate apkPath JString")?;
+            let val = env
+                .call_method(
+                    obj,
+                    "installApkFile",
+                    "(Ljava/lang/String;)Z",
+                    &[JValue::Object(&j_path)],
+                )
+                .context("JNI call ClashActivity.installApkFile failed")?;
+            val.z()
+                .context("expected boolean return from installApkFile")
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn request_start_vpn(
         &self,
@@ -321,6 +346,20 @@ impl VpnBackend for AndroidVpnBackend {
         self.bridge
             .request_stop_vpn()
             .map_err(|err| anyhow!("requestStopVpn failed: {err}"))
+    }
+
+    fn primary_abi(&self) -> Option<String> {
+        self.bridge.primary_abi()
+    }
+
+    fn install_apk(&self, apk_path: &Path) -> Result<bool> {
+        self.bridge
+            .install_apk_file(&apk_path.to_string_lossy())
+            .map_err(|err| anyhow!("installApkFile failed: {err}"))
+    }
+
+    fn auto_update_enabled(&self) -> bool {
+        !cfg!(feature = "ci-walkthrough")
     }
 }
 

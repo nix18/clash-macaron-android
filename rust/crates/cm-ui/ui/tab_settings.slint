@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { MacaronCard, MacaronBadge, MacaronButton, MacaronSwitch, MacaronLineEdit } from "components.slint";
-import { MacaronMascot, IconApps, IconActivity, IconSettings } from "icons.slint";
+import { MacaronMascot, IconApps, IconActivity, IconSettings, IconRefresh, IconArrowDown } from "icons.slint";
 
 export component TabSettings inherits Rectangle {
     in property <int> per-app-mode: 0; // 0=All, 1=Allowlist, 2=Disallowlist
@@ -22,7 +22,14 @@ export component TabSettings inherits Rectangle {
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
+    in property <string> app-version: "0.1.3";
     in property <string> core-version: "";
+    in property <bool> auto-check-update: true;
+    in property <int> update-status: 0; // 0=Idle,1=Checking,2=Available,3=UpToDate,4=Downloading,5=ReadyToInstall,6=Error
+    in property <string> update-latest-version: "";
+    in property <string> update-size-text: "";
+    in property <int> update-progress-pct: 0;
+    in property <string> update-error-text: "";
 
     callback set-per-app-mode(int);
     callback open-per-app-picker();
@@ -34,6 +41,9 @@ export component TabSettings inherits Rectangle {
     callback set-theme-mode(int);
     callback set-language(string);
     callback set-reduce-animations(bool);
+    callback set-auto-check-update(bool);
+    callback check-app-update();
+    callback download-install-update();
     callback open-diagnostics();
 
     background: transparent;
@@ -506,18 +516,148 @@ export component TabSettings inherits Rectangle {
                             spacing: 3px;
 
                             Text {
-                                text: "Clash Macaron Android v0.1.2";
+                                text: "Clash Macaron Android v" + root.app-version;
                                 font-size: 14px;
                                 font-weight: 700;
                                 color: Theme.text-primary;
+                                overflow: elide;
                             }
 
                             Text {
                                 text: I18n.label-core-version + ": " + (root.core-version != "" ? root.core-version : "Mihomo Ready");
                                 font-size: 12px;
                                 color: Theme.text-secondary;
+                                overflow: elide;
                             }
                         }
+                    }
+
+                    // Auto-Check Updates switch
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-auto-check-update;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.auto-check-update;
+                            acc-label: "switch-auto-check-update";
+                            toggled(v) => { root.set-auto-check-update(v); }
+                        }
+                    }
+
+                    // Manual Check for Updates button + status badge
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: stretch;
+
+                        MacaronButton {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: root.update-status == 1 ? I18n.btn-checking-update : I18n.btn-check-update;
+                            style: 2;
+                            enabled: root.update-status != 1 && root.update-status != 4;
+                            acc-label: "btn-check-app-update";
+                            clicked => { root.check-app-update(); }
+                            IconRefresh {
+                                size: 15px;
+                                color: Theme.text-primary;
+                            }
+                        }
+
+                        if (root.update-status == 3) : VerticalLayout {
+                            alignment: center;
+                            MacaronBadge {
+                                text: I18n.update-up-to-date;
+                                hue: 0;
+                            }
+                        }
+                    }
+
+                    // Available / Downloading / Ready-to-Install Update Banner
+                    if (root.update-status == 2 || root.update-status == 4 || root.update-status == 5) : Rectangle {
+                        border-radius: Theme.radius-chip;
+                        background: Theme.mint-bg;
+                        border-width: 1px;
+                        border-color: Theme.mint-border;
+
+                        VerticalLayout {
+                            padding: 12px;
+                            spacing: 8px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                spacing: 8px;
+
+                                Text {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: I18n.update-available-prefix + ": " + root.update-latest-version;
+                                    font-size: 13px;
+                                    font-weight: 700;
+                                    color: Theme.mint-fg;
+                                    overflow: elide;
+                                }
+
+                                if (root.update-size-text != "") : Text {
+                                    text: root.update-size-text;
+                                    font-size: 11.5px;
+                                    font-weight: 600;
+                                    color: Theme.mint-fg;
+                                }
+                            }
+
+                            if (root.update-status == 4) : VerticalLayout {
+                                spacing: 4px;
+
+                                Text {
+                                    text: I18n.update-downloading-prefix + " " + root.update-progress-pct + "%";
+                                    font-size: 11.5px;
+                                    font-weight: 600;
+                                    color: Theme.mint-fg;
+                                }
+
+                                Rectangle {
+                                    height: 6px;
+                                    border-radius: 3px;
+                                    background: Theme.bg-card;
+                                    clip: true;
+
+                                    Rectangle {
+                                        x: 0px;
+                                        y: 0px;
+                                        height: parent.height;
+                                        width: parent.width * max(0, min(100, root.update-progress-pct)) / 100;
+                                        border-radius: 3px;
+                                        background: Theme.mint-fg;
+                                    }
+                                }
+                            }
+
+                            MacaronButton {
+                                text: root.update-status == 5 ? I18n.btn-install-now
+                                    : root.update-status == 4 ? (I18n.update-downloading-prefix + " " + root.update-progress-pct + "%")
+                                    : I18n.btn-download-install;
+                                style: 0;
+                                enabled: root.update-status != 4;
+                                acc-label: "btn-download-install-update";
+                                clicked => { root.download-install-update(); }
+                                IconArrowDown {
+                                    size: 15px;
+                                    color: Theme.accent-primary-fg;
+                                }
+                            }
+                        }
+                    }
+
+                    if (root.update-status == 6 && root.update-error-text != "") : Text {
+                        text: root.update-error-text;
+                        font-size: 11.5px;
+                        color: Theme.sakura-fg;
+                        wrap: word-wrap;
                     }
 
                     Text {

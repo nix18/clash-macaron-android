@@ -49,6 +49,7 @@ export component MainWindow inherits Window {
     in-out property <string> vpn-error-text: "";
     in-out property <string> uptime-text: "00:00:00";
     in-out property <string> active-profile-name: "";
+    in-out property <string> app-version: "0.1.3";
     in-out property <string> core-version: "";
     in-out property <int> outbound-mode: 0;
     in-out property <string> down-speed-text: "0 B/s";
@@ -98,6 +99,12 @@ export component MainWindow inherits Window {
     in-out property <bool> allow-lan: false;
     in-out property <string> mixed-port-text: "7890";
     in-out property <int> theme-mode: 0;
+    in-out property <bool> auto-check-update: true;
+    in-out property <int> update-status: 0;
+    in-out property <string> update-latest-version: "";
+    in-out property <string> update-size-text: "";
+    in-out property <int> update-progress-pct: 0;
+    in-out property <string> update-error-text: "";
 
     in-out property <int> log-filter: 0;
     in-out property <int> total-log-count: 0;
@@ -133,6 +140,7 @@ export component MainWindow inherits Window {
     callback app-search-changed(string);
     callback toggle-app-show-system();
     callback reload-installed-apps();
+    callback apply-per-app-preset(int);
     callback toggle-app-package(string);
     callback set-bypass-lan(bool);
     callback set-ipv6(bool);
@@ -142,6 +150,9 @@ export component MainWindow inherits Window {
     callback set-theme-mode(int);
     callback set-language(string);
     callback set-reduce-animations(bool);
+    callback set-auto-check-update(bool);
+    callback check-app-update();
+    callback download-install-update();
     callback close-connection(string);
     callback close-all-connections();
     callback set-log-filter(int);
@@ -498,7 +509,14 @@ export component MainWindow inherits Window {
                     reduce-animations: Theme.reduce-animations;
                     active-connection-count: root.active-connection-count;
                     log-count: root.total-log-count;
+                    app-version: root.app-version;
                     core-version: root.core-version;
+                    auto-check-update: root.auto-check-update;
+                    update-status: root.update-status;
+                    update-latest-version: root.update-latest-version;
+                    update-size-text: root.update-size-text;
+                    update-progress-pct: root.update-progress-pct;
+                    update-error-text: root.update-error-text;
                     set-per-app-mode(m) => { root.set-per-app-mode(m); }
                     open-per-app-picker => {
                         root.per-app-overlay-open = true;
@@ -512,6 +530,9 @@ export component MainWindow inherits Window {
                     set-theme-mode(m) => { root.set-theme-mode(m); }
                     set-language(l) => { root.set-language(l); }
                     set-reduce-animations(v) => { root.set-reduce-animations(v); }
+                    set-auto-check-update(v) => { root.set-auto-check-update(v); }
+                    check-app-update => { root.check-app-update(); }
+                    download-install-update => { root.download-install-update(); }
                     open-diagnostics => {
                         root.diagnostics-overlay-open = true;
                         root.refresh-diagnostics();
@@ -681,6 +702,7 @@ export component MainWindow inherits Window {
             PerAppOverlay {
                 width: 100%;
                 height: 100%;
+                per-app-mode: root.per-app-mode;
                 selected-count: root.per-app-selected-count;
                 search-query <=> root.app-search-query;
                 show-system: root.app-show-system;
@@ -689,6 +711,7 @@ export component MainWindow inherits Window {
                 search-changed(q) => { root.app-search-changed(q); }
                 toggle-show-system => { root.toggle-app-show-system(); }
                 reload-apps => { root.reload-installed-apps(); }
+                apply-preset(p) => { root.apply-per-app-preset(p); }
                 toggle-app(pkg) => { root.toggle-app-package(pkg); }
             }
         }
