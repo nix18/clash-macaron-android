@@ -1,6 +1,7 @@
 package io.github.nix18.clashmacaron
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.NativeActivity
 import android.content.BroadcastReceiver
 import android.content.ClipData
@@ -18,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import android.provider.OpenableColumns
@@ -72,6 +74,10 @@ class ClashActivity : NativeActivity() {
     @Volatile
     private var installPermissionPausedOnce: Boolean = false
     @Volatile
+    private var hideFromRecentsEnabled: Boolean = true
+    @Volatile
+    private var lastVpnRunning: Boolean = false
+    @Volatile
     private var lastDarkMode: Boolean = false
     private var vpnStateReceiverRegistered = false
 
@@ -80,6 +86,8 @@ class ClashActivity : NativeActivity() {
             if (intent?.action != VpnIpc.ACTION_VPN_STATE) return
             vpnStartingUntilMs = 0L
             val running = intent.getBooleanExtra(VpnIpc.EXTRA_RUNNING, false)
+            lastVpnRunning = running
+            applyExcludeFromRecents()
             val statusMessage = intent.getStringExtra(VpnIpc.EXTRA_STATUS_MESSAGE).orEmpty()
             val socketPath = intent.getStringExtra(VpnIpc.EXTRA_SOCKET_PATH).orEmpty()
             val secret = intent.getStringExtra(VpnIpc.EXTRA_SECRET).orEmpty()
@@ -168,6 +176,7 @@ class ClashActivity : NativeActivity() {
         if (pendingInstallApkPath != null) {
             installPermissionPausedOnce = true
         }
+        applyExcludeFromRecents()
         safeNativeCall { NativeBridge.nativeOnLifecyclePause(true) }
         super.onPause()
     }
@@ -371,10 +380,14 @@ class ClashActivity : NativeActivity() {
         pendingStartState = null
         consentPausedOnce = false
         vpnStartingUntilMs = 0L
+        lastVpnRunning = false
+        applyExcludeFromRecents()
+        VpnIpc.cancelKeepAliveRecovery(this)
         val state = VpnIpc.readState(this)
         if (!VpnIpc.isVpnProcessAlive(this, state.pid, state.socketPath)) {
             val stopped = state.copy(
                 running = false,
+                desiredRunning = false,
                 pid = 0,
                 startedAtMs = 0L,
                 statusMessage = getString(R.string.vpn_status_stopped),
@@ -540,12 +553,90 @@ class ClashActivity : NativeActivity() {
         }
     }
 
+    fun setHideFromRecentsEnabled(enabled: Boolean) {
+        hideFromRecentsEnabled = enabled
+        applyExcludeFromRecents()
+    }
+
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.isIgnoringBatteryOptimizations(packageName) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun requestIgnoreBatteryOptimizations() {
+        runOnUiThread {
+            try {
+                val intent = Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName"),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                startActivity(intent)
+            } catch (_: Throwable) {
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (_: Throwable) {
+                    try {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName"),
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Failed to open battery optimization settings", t)
+                    }
+                }
+            }
+        }
+    }
+
+    fun openSystemVpnSettings() {
+        runOnUiThread {
+            try {
+                startActivity(
+                    Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Throwable) {
+                try {
+                    startActivity(
+                        Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Failed to open system VPN settings", t)
+                }
+            }
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Internal helpers
     // -------------------------------------------------------------------------
 
+    private fun applyExcludeFromRecents() {
+        val shouldExclude = hideFromRecentsEnabled &&
+            (lastVpnRunning || SystemClock.elapsedRealtime() < vpnStartingUntilMs)
+        runOnUiThread {
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                am?.appTasks?.forEach { task ->
+                    task.setExcludeFromRecents(shouldExclude)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "setExcludeFromRecents($shouldExclude) failed", t)
+            }
+        }
+    }
+
     private fun beginVpnLaunch(state: VpnState) {
         vpnStartingUntilMs = SystemClock.elapsedRealtime() + VPN_LAUNCH_GRACE_MS
+        applyExcludeFromRecents()
         launchVpnService(state)
     }
 
@@ -600,6 +691,8 @@ class ClashActivity : NativeActivity() {
     private fun syncVpnStateToNative() {
         val state = VpnIpc.readState(this)
         val liveRunning = state.running && VpnIpc.isVpnProcessAlive(this, state.pid, state.socketPath)
+        lastVpnRunning = liveRunning
+        applyExcludeFromRecents()
         if (!liveRunning && SystemClock.elapsedRealtime() < vpnStartingUntilMs) {
             // Avoid overwriting an in-flight Connecting startup before `:vpn` finishes bootstrapping.
             return

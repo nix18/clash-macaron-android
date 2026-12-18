@@ -31,6 +31,7 @@ const MAX_DISPLAY_LOGS: usize = 200;
 pub struct UiLocalState {
     pub system_dark: bool,
     pub last_applied_system_bars_dark: Option<bool>,
+    pub last_applied_hide_from_recents: Option<bool>,
     pub last_groups_epoch: Option<u64>,
     pub expanded_groups: HashSet<String>,
     pub proxy_search: String,
@@ -65,6 +66,7 @@ impl UiLocalState {
         Self {
             system_dark,
             last_applied_system_bars_dark: None,
+            last_applied_hide_from_recents: None,
             last_groups_epoch: None,
             expanded_groups: HashSet::new(),
             proxy_search: String::new(),
@@ -124,6 +126,7 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
     window.set_bypass_lan(st.effective_config.bypass_lan);
     window.set_ipv6(st.effective_config.ipv6);
     window.set_auto_connect_on_boot(st.effective_config.auto_connect_on_boot);
+    window.set_hide_from_recents(st.effective_config.hide_from_recents);
     window.set_auto_check_update(st.effective_config.auto_check_update);
     window.set_allow_lan(st.effective_config.allow_lan);
 
@@ -518,6 +521,13 @@ pub fn sync_window_from_snapshot(
 
     // Appearance, language & settings controls
     let system_bars_dark = apply_appearance_and_config(window, &mut st);
+    let hide_from_recents_sync =
+        if st.last_applied_hide_from_recents != Some(st.effective_config.hide_from_recents) {
+            st.last_applied_hide_from_recents = Some(st.effective_config.hide_from_recents);
+            Some(st.effective_config.hide_from_recents)
+        } else {
+            None
+        };
 
     // VPN runtime, speeds, memory, active profile
     let (vpn_code, vpn_label, vpn_err) = vpn_state_to_int_and_label(&snap.vpn_state);
@@ -685,6 +695,10 @@ pub fn sync_window_from_snapshot(
     )))));
 
     drop(st);
+    window.set_battery_exempt(platform.is_ignoring_battery_optimizations());
+    if let Some(hide) = hide_from_recents_sync {
+        platform.set_hide_from_recents(hide);
+    }
     if let Some(dark) = system_bars_dark {
         platform.set_system_bars_dark(dark);
     }
@@ -1298,6 +1312,36 @@ pub fn wire_callbacks(
                     cfg.auto_connect_on_boot = enabled;
                 });
             }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_hide_from_recents(move |enabled| {
+            platform.set_hide_from_recents(enabled);
+            state.lock().last_applied_hide_from_recents = Some(enabled);
+            if let Some(w) = weak.upgrade() {
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.hide_from_recents = enabled;
+                });
+            }
+        });
+    }
+
+    {
+        let platform = Arc::clone(&platform);
+        window.on_request_battery_exemption(move || {
+            platform.request_ignore_battery_optimizations();
+        });
+    }
+
+    {
+        let platform = Arc::clone(&platform);
+        window.on_open_system_vpn_settings(move || {
+            platform.open_system_vpn_settings();
         });
     }
 

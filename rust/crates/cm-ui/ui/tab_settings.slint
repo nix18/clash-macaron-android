@@ -3,7 +3,7 @@
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { MacaronCard, MacaronBadge, MacaronButton, MacaronSwitch, MacaronLineEdit } from "components.slint";
-import { MacaronMascot, IconApps, IconActivity, IconSettings, IconRefresh, IconArrowDown } from "icons.slint";
+import { MacaronMascot, IconApps, IconActivity, IconSettings, IconRefresh, IconArrowDown, IconShield } from "icons.slint";
 
 export component TabSettings inherits Rectangle {
     in property <int> per-app-mode: 0; // 0=All, 1=Allowlist, 2=Disallowlist
@@ -13,6 +13,8 @@ export component TabSettings inherits Rectangle {
     in property <bool> bypass-lan: true;
     in property <bool> ipv6: false;
     in property <bool> auto-connect-on-boot: false;
+    in property <bool> hide-from-recents: true;
+    in property <bool> battery-exempt: false;
     in property <bool> allow-lan: false;
     in-out property <string> mixed-port-text: "7890";
 
@@ -22,7 +24,7 @@ export component TabSettings inherits Rectangle {
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
-    in property <string> app-version: "0.1.4";
+    in property <string> app-version: "0.1.5";
     in property <string> core-version: "";
     in property <bool> auto-check-update: true;
     in property <int> update-status: 0; // 0=Idle,1=Checking,2=Available,3=UpToDate,4=Downloading,5=ReadyToInstall,6=Error
@@ -36,6 +38,9 @@ export component TabSettings inherits Rectangle {
     callback set-bypass-lan(bool);
     callback set-ipv6(bool);
     callback set-auto-connect-on-boot(bool);
+    callback set-hide-from-recents(bool);
+    callback request-battery-exemption();
+    callback open-system-vpn-settings();
     callback set-allow-lan(bool);
     callback set-mixed-port(string);
     callback set-theme-mode(int);
@@ -246,6 +251,75 @@ export component TabSettings inherits Rectangle {
                             acc-label: "switch-boot-autostart";
                             toggled(v) => { root.set-auto-connect-on-boot(v); }
                         }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-hide-from-recents;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.hide-from-recents;
+                            acc-label: "switch-hide-from-recents";
+                            toggled(v) => { root.set-hide-from-recents(v); }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        spacing: 8px;
+                        alignment: space-between;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text {
+                                text: I18n.label-battery-opt;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                MacaronBadge {
+                                    text: root.battery-exempt ? I18n.status-battery-exempt : I18n.status-battery-restricted;
+                                    hue: root.battery-exempt ? 0 : 2;
+                                }
+                            }
+                        }
+
+                        if (!root.battery-exempt) : MacaronButton {
+                            text: I18n.btn-battery-allow;
+                            style: 4;
+                            acc-label: "btn-battery-exemption";
+                            clicked => { root.request-battery-exemption(); }
+                        }
+                    }
+
+                    MacaronButton {
+                        text: I18n.btn-system-vpn-settings;
+                        style: 1;
+                        acc-label: "btn-system-vpn-settings";
+                        clicked => { root.open-system-vpn-settings(); }
+                        IconShield {
+                            size: 15px;
+                            color: Theme.lavender-fg;
+                        }
+                    }
+
+                    Text {
+                        text: I18n.keep-alive-hint;
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border-subtle;
                     }
 
                     HorizontalLayout {

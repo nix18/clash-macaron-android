@@ -6,6 +6,7 @@
 -keep class io.github.nix18.clashmacaron.BootReceiver { *; }
 -keep class io.github.nix18.clashmacaron.vpn.ClashVpnService { *; }
 -keep class io.github.nix18.clashmacaron.vpn.ClashCoreBridge { *; }
+-keep class io.github.nix18.clashmacaron.vpn.VpnKeepAliveReceiver { *; }
 
 # Keep Slint Android JNI bindings
 -keep class org.slint.** { *; }

@@ -287,6 +287,40 @@ impl AndroidBridge {
             tracing::warn!(%err, "moveAppToBack failed");
         }
     }
+
+    pub fn set_hide_from_recents_enabled(&self, enabled: bool) {
+        let res = self.with_env(|env, obj| {
+            let val = env
+                .call_method(
+                    obj,
+                    "setHideFromRecentsEnabled",
+                    "(Z)V",
+                    &[JValue::Bool(u8::from(enabled))],
+                )
+                .context("JNI call ClashActivity.setHideFromRecentsEnabled failed")?;
+            val.v().context("expected void return")
+        });
+        if let Err(err) = res {
+            tracing::warn!(%err, enabled, "setHideFromRecentsEnabled failed");
+        }
+    }
+
+    pub fn is_ignoring_battery_optimizations(&self) -> bool {
+        self.call_bool_no_args("isIgnoringBatteryOptimizations")
+            .unwrap_or(false)
+    }
+
+    pub fn request_ignore_battery_optimizations(&self) {
+        if let Err(err) = self.call_void_no_args("requestIgnoreBatteryOptimizations") {
+            tracing::warn!(%err, "requestIgnoreBatteryOptimizations failed");
+        }
+    }
+
+    pub fn open_system_vpn_settings(&self) {
+        if let Err(err) = self.call_void_no_args("openSystemVpnSettings") {
+            tracing::warn!(%err, "openSystemVpnSettings failed");
+        }
+    }
 }
 
 pub struct AndroidVpnBackend {
@@ -392,6 +426,22 @@ impl PlatformActions for AndroidPlatformActions {
 
     fn set_boot_auto_start(&self, enabled: bool) {
         self.bridge.set_boot_auto_start_enabled(enabled);
+    }
+
+    fn set_hide_from_recents(&self, enabled: bool) {
+        self.bridge.set_hide_from_recents_enabled(enabled);
+    }
+
+    fn is_ignoring_battery_optimizations(&self) -> bool {
+        self.bridge.is_ignoring_battery_optimizations()
+    }
+
+    fn request_ignore_battery_optimizations(&self) {
+        self.bridge.request_ignore_battery_optimizations();
+    }
+
+    fn open_system_vpn_settings(&self) {
+        self.bridge.open_system_vpn_settings();
     }
 
     fn set_system_bars_dark(&self, is_dark: bool) {

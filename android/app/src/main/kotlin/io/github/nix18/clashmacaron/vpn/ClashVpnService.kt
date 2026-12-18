@@ -176,6 +176,8 @@ class ClashVpnService : VpnService() {
     private var coreActive = false
     private val destroyed = AtomicBoolean(false)
     @Volatile
+    private var userRequestedStop = false
+    @Volatile
     private var isRunning = false
     private var currentState: VpnState = VpnState()
 
@@ -208,8 +210,10 @@ class ClashVpnService : VpnService() {
         }
         val action = intent?.action
         if (action == VpnIpc.ACTION_STOP) {
+            userRequestedStop = true
+            VpnIpc.cancelKeepAliveRecovery(this)
             serviceScope.launch {
-                stopVpnInternal(getString(R.string.vpn_status_stopped))
+                stopVpnInternal(getString(R.string.vpn_status_stopped), clearDesired = true)
                 ServiceCompat.stopForeground(this@ClashVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
                 stopSelf()
             }
@@ -224,6 +228,8 @@ class ClashVpnService : VpnService() {
             return START_STICKY
         }
 
+        userRequestedStop = false
+        VpnIpc.cancelKeepAliveRecovery(this)
         // Must enter foreground immediately to satisfy Android FGS startup budget.
         enterForeground(buildStatusNotification(getString(R.string.vpn_status_connecting)))
 
@@ -231,6 +237,7 @@ class ClashVpnService : VpnService() {
         val rawStartState = when (action) {
             VpnIpc.ACTION_START -> VpnState(
                 running = false,
+                desiredRunning = true,
                 pid = Process.myPid(),
                 statusMessage = getString(R.string.vpn_status_connecting),
                 configPath = intent.getStringExtra(VpnIpc.EXTRA_CONFIG_PATH)
@@ -252,6 +259,7 @@ class ClashVpnService : VpnService() {
             // Handles Always-On VPN (VpnService.SERVICE_INTERFACE) and sticky restarts (intent == null).
             else -> saved.copy(
                 running = false,
+                desiredRunning = true,
                 pid = Process.myPid(),
                 statusMessage = getString(R.string.vpn_status_connecting),
                 startedAtMs = 0L,
@@ -273,11 +281,27 @@ class ClashVpnService : VpnService() {
 
     override fun onRevoke() {
         Log.w(TAG, "VPN permission revoked by system")
+        userRequestedStop = true
+        VpnIpc.cancelKeepAliveRecovery(this)
         if (destroyed.get()) return
         serviceScope.launch {
-            stopVpnInternal(getString(R.string.vpn_status_stopped))
+            stopVpnInternal(getString(R.string.vpn_status_stopped), clearDesired = true)
             ServiceCompat.stopForeground(this@ClashVpnService, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep `:vpn` alive when the UI task is swiped from Android Recent Tasks.
+        if (isRunning && !userRequestedStop && !destroyed.get()) {
+            Log.i(TAG, "UI task removed while VPN active; reinforcing foreground keep-alive")
+            try {
+                enterForeground(buildLiveNotification(currentState.mode, 0L, 0L, 0L, 0L))
+                refreshLiveNotification(force = true)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Failed to reinforce foreground notification onTaskRemoved", t)
+            }
+            VpnIpc.scheduleKeepAliveRecovery(this, 1500L)
         }
     }
 
@@ -308,10 +332,16 @@ class ClashVpnService : VpnService() {
         // Serialize native teardown on the single-threaded workerExecutor so
         // nativeStopTun/nativeStopCore never race with an active startVpnInternal
         // and never block the Main thread indefinitely (bounded awaitTermination).
+        val shouldRecover = !userRequestedStop && currentState.desiredRunning
         val stoppedText = getString(R.string.vpn_status_stopped)
         try {
             workerExecutor.execute {
-                stopVpnInternal(stoppedText, keepBroadcast = true, fromDestroy = true)
+                stopVpnInternal(
+                    stoppedText,
+                    keepBroadcast = true,
+                    fromDestroy = true,
+                    clearDesired = !shouldRecover,
+                )
             }
         } catch (t: Throwable) {
             Log.w(TAG, "Failed to enqueue teardown on workerExecutor", t)
@@ -323,6 +353,9 @@ class ClashVpnService : VpnService() {
             }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+        }
+        if (shouldRecover) {
+            VpnIpc.scheduleKeepAliveRecovery(this, 1500L)
         }
         super.onDestroy()
     }
@@ -489,6 +522,7 @@ class ClashVpnService : VpnService() {
             val startedAtMs = System.currentTimeMillis()
             val activeState = effectiveParams.copy(
                 running = true,
+                desiredRunning = true,
                 pid = Process.myPid(),
                 statusMessage = connectedText,
                 mode = liveMode,
@@ -510,7 +544,9 @@ class ClashVpnService : VpnService() {
                 return
             }
             val errMsg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
-            stopVpnInternal(errMsg)
+            userRequestedStop = true
+            VpnIpc.cancelKeepAliveRecovery(this)
+            stopVpnInternal(errMsg, clearDesired = true)
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -520,6 +556,7 @@ class ClashVpnService : VpnService() {
         statusMessage: String,
         keepBroadcast: Boolean = true,
         fromDestroy: Boolean = false,
+        clearDesired: Boolean = false,
     ) {
         stopNotificationTicker()
         unregisterNetworkCallback()
@@ -542,6 +579,7 @@ class ClashVpnService : VpnService() {
         isRunning = false
         val stopped = currentState.copy(
             running = false,
+            desiredRunning = if (clearDesired) false else currentState.desiredRunning,
             pid = 0,
             startedAtMs = 0L,
             statusMessage = statusMessage,

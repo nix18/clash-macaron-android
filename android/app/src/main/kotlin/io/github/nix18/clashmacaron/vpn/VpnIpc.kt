@@ -1,16 +1,20 @@
 package io.github.nix18.clashmacaron.vpn
 
 import android.app.ActivityManager
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.os.SystemClock
 import android.system.Os
 import org.json.JSONObject
 import java.io.File
 
 internal data class VpnState(
     val running: Boolean = false,
+    val desiredRunning: Boolean = false,
     val pid: Int = 0,
     val statusMessage: String = "",
     val configPath: String = "",
@@ -23,6 +27,8 @@ internal data class VpnState(
     val mixedPort: Int = 7890,
     val mode: String = "rule",
     val startedAtMs: Long = 0L,
+    val recoveryCount: Int = 0,
+    val recoveryWindowStartMs: Long = 0L,
 )
 
 internal object VpnIpc {
@@ -30,6 +36,8 @@ internal object VpnIpc {
     const val ACTION_STOP = "io.github.nix18.clashmacaron.vpn.ACTION_STOP"
     const val ACTION_SET_MODE = "io.github.nix18.clashmacaron.vpn.ACTION_SET_MODE"
     const val ACTION_VPN_STATE = "io.github.nix18.clashmacaron.vpn.ACTION_VPN_STATE"
+    const val ACTION_KEEP_ALIVE_RECOVER = "io.github.nix18.clashmacaron.vpn.ACTION_KEEP_ALIVE_RECOVER"
+    private const val REQ_KEEP_ALIVE_RECOVER = 4201
 
     const val EXTRA_CONFIG_PATH = "config_path"
     const val EXTRA_SOCKET_PATH = "socket_path"
@@ -84,6 +92,7 @@ internal object VpnIpc {
             val json = JSONObject(file.readText(Charsets.UTF_8))
             VpnState(
                 running = json.optBoolean("running", false),
+                desiredRunning = json.optBoolean("desiredRunning", false),
                 pid = json.optInt("pid", 0),
                 statusMessage = json.optString("statusMessage", ""),
                 configPath = json.optString("configPath", "").ifBlank { defaultConfigPath(context) },
@@ -96,6 +105,8 @@ internal object VpnIpc {
                 mixedPort = json.optInt("mixedPort", 7890),
                 mode = normalizeMode(json.optString("mode", "rule")),
                 startedAtMs = json.optLong("startedAtMs", 0L),
+                recoveryCount = json.optInt("recoveryCount", 0),
+                recoveryWindowStartMs = json.optLong("recoveryWindowStartMs", 0L),
             )
         } catch (_: Throwable) {
             VpnState(
@@ -110,6 +121,7 @@ internal object VpnIpc {
         val tmp = File(target.parentFile, "$STATE_FILE_NAME.tmp.${android.os.Process.myPid()}")
         val json = JSONObject().apply {
             put("running", state.running)
+            put("desiredRunning", state.desiredRunning)
             put("pid", state.pid)
             put("statusMessage", state.statusMessage)
             put("configPath", state.configPath)
@@ -122,6 +134,8 @@ internal object VpnIpc {
             put("mixedPort", state.mixedPort)
             put("mode", normalizeMode(state.mode))
             put("startedAtMs", state.startedAtMs)
+            put("recoveryCount", state.recoveryCount)
+            put("recoveryWindowStartMs", state.recoveryWindowStartMs)
         }
         try {
             tmp.writeText(json.toString(), Charsets.UTF_8)
@@ -227,4 +241,36 @@ internal object VpnIpc {
             action = ACTION_SET_MODE
             putExtra(EXTRA_MODE, normalizeMode(mode))
         }
+
+    private fun buildKeepAlivePendingIntent(context: Context, flags: Int): PendingIntent? {
+        val intent = Intent(context, VpnKeepAliveReceiver::class.java).apply {
+            action = ACTION_KEEP_ALIVE_RECOVER
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            REQ_KEEP_ALIVE_RECOVER,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or flags,
+        )
+    }
+
+    fun scheduleKeepAliveRecovery(context: Context, delayMs: Long = 1500L) {
+        try {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = buildKeepAlivePendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+            val triggerAt = SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(500L)
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun cancelKeepAliveRecovery(context: Context) {
+        try {
+            val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val pi = buildKeepAlivePendingIntent(context, PendingIntent.FLAG_NO_CREATE) ?: return
+            am.cancel(pi)
+            pi.cancel()
+        } catch (_: Throwable) {
+        }
+    }
 }

@@ -49,7 +49,7 @@ export component MainWindow inherits Window {
     in-out property <string> vpn-error-text: "";
     in-out property <string> uptime-text: "00:00:00";
     in-out property <string> active-profile-name: "";
-    in-out property <string> app-version: "0.1.4";
+    in-out property <string> app-version: "0.1.5";
     in-out property <string> core-version: "";
     in-out property <int> outbound-mode: 0;
     in-out property <string> down-speed-text: "0 B/s";
@@ -96,6 +96,8 @@ export component MainWindow inherits Window {
     in-out property <bool> bypass-lan: true;
     in-out property <bool> ipv6: false;
     in-out property <bool> auto-connect-on-boot: false;
+    in-out property <bool> hide-from-recents: true;
+    in-out property <bool> battery-exempt: false;
     in-out property <bool> allow-lan: false;
     in-out property <string> mixed-port-text: "7890";
     in-out property <int> theme-mode: 0;
@@ -145,6 +147,9 @@ export component MainWindow inherits Window {
     callback set-bypass-lan(bool);
     callback set-ipv6(bool);
     callback set-auto-connect-on-boot(bool);
+    callback set-hide-from-recents(bool);
+    callback request-battery-exemption();
+    callback open-system-vpn-settings();
     callback set-allow-lan(bool);
     callback set-mixed-port(string);
     callback set-theme-mode(int);
@@ -502,6 +507,8 @@ export component MainWindow inherits Window {
                     bypass-lan: root.bypass-lan;
                     ipv6: root.ipv6;
                     auto-connect-on-boot: root.auto-connect-on-boot;
+                    hide-from-recents: root.hide-from-recents;
+                    battery-exempt: root.battery-exempt;
                     allow-lan: root.allow-lan;
                     mixed-port-text <=> root.mixed-port-text;
                     theme-mode: root.theme-mode;
@@ -525,6 +532,9 @@ export component MainWindow inherits Window {
                     set-bypass-lan(v) => { root.set-bypass-lan(v); }
                     set-ipv6(v) => { root.set-ipv6(v); }
                     set-auto-connect-on-boot(v) => { root.set-auto-connect-on-boot(v); }
+                    set-hide-from-recents(v) => { root.set-hide-from-recents(v); }
+                    request-battery-exemption => { root.request-battery-exemption(); }
+                    open-system-vpn-settings => { root.open-system-vpn-settings(); }
                     set-allow-lan(v) => { root.set-allow-lan(v); }
                     set-mixed-port(v) => { root.set-mixed-port(v); }
                     set-theme-mode(m) => { root.set-theme-mode(m); }

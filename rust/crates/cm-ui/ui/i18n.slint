@@ -263,6 +263,34 @@ export global I18n {
         lang == "en" ? "Auto-Connect on Boot" :
         lang == "ja" ? "端末起動時に自動接続" :
         "开机自动连接";
+    out property <string> opt-hide-from-recents:
+        lang == "en" ? "Hide from Recents while Active" :
+        lang == "ja" ? "接続中は履歴から隠す" :
+        "运行时隐藏最近任务";
+    out property <string> label-battery-opt:
+        lang == "en" ? "Battery Optimization" :
+        lang == "ja" ? "バッテリー最適化の除外" :
+        "忽略电池优化";
+    out property <string> status-battery-exempt:
+        lang == "en" ? "Exempt" :
+        lang == "ja" ? "除外済み" :
+        "已豁免";
+    out property <string> status-battery-restricted:
+        lang == "en" ? "Restricted" :
+        lang == "ja" ? "制限中" :
+        "待授权";
+    out property <string> btn-battery-allow:
+        lang == "en" ? "Allow" :
+        lang == "ja" ? "許可" :
+        "去开启";
+    out property <string> btn-system-vpn-settings:
+        lang == "en" ? "System VPN Settings (Always-On)" :
+        lang == "ja" ? "システム VPN 設定 (常時接続)" :
+        "系统 VPN 设置（始终开启 VPN）";
+    out property <string> keep-alive-hint:
+        lang == "en" ? "Hiding from Recents shields VPN from Clear-All task killers; enable Always-On VPN in System Settings for OS-level persistence." :
+        lang == "ja" ? "履歴非表示で一括終了から保護します。システム VPN 設定で常時接続を有効にするとさらに安定します。" :
+        "开启「运行时隐藏最近任务」可防一键清理误杀；在系统 VPN 设置中开启「始终开启的 VPN」可获系统级常驻保护。";
     out property <string> opt-allow-lan:
         lang == "en" ? "Allow LAN Inbound" :
         lang == "ja" ? "LAN からの接続を許可" :

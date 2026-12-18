@@ -3,8 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-val propVersionName = providers.gradleProperty("versionName").orElse("0.1.4").get()
-val propVersionCode = providers.gradleProperty("versionCode").map { it.toInt() }.orElse(104).get()
+val propVersionName = providers.gradleProperty("versionName").orElse("0.1.5").get()
+val propVersionCode = providers.gradleProperty("versionCode").map { it.toInt() }.orElse(105).get()
 val propAbiFilter = providers.gradleProperty("abiFilter").orNull
 
 android {

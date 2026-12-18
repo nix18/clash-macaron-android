@@ -28,6 +28,12 @@ pub trait PlatformActions: Send + Sync + 'static {
     fn open_yaml_picker(&self) {}
     fn load_installed_apps(&self) {}
     fn set_boot_auto_start(&self, _enabled: bool) {}
+    fn set_hide_from_recents(&self, _enabled: bool) {}
+    fn is_ignoring_battery_optimizations(&self) -> bool {
+        false
+    }
+    fn request_ignore_battery_optimizations(&self) {}
+    fn open_system_vpn_settings(&self) {}
     fn set_system_bars_dark(&self, _is_dark: bool) {}
     fn move_to_back(&self) {}
 }
