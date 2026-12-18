@@ -4,7 +4,7 @@
   <h1>Clash Macaron Android</h1>
 
   <p>
-    <strong>Pure-Rust (Slint 1.19) + Isolated <code>:vpn</code> Mihomo Core · Eye-Friendly Soft Macaron Android Proxy Client</strong>
+    Android proxy client built with Rust (Slint 1.19) and an isolated <code>:vpn</code> Mihomo core
   </p>
 
   <p>
@@ -30,38 +30,37 @@
 
 ---
 
-## Preview (Adaptive Light &amp; Dark Themes)
+## Preview
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/preview-android-en-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="images/preview-android-en-light.png" />
-    <img src="images/preview-android-en-light.png" alt="Clash Macaron Android Real UI Preview" width="100%" />
+    <img src="images/preview-android-en-light.png" alt="Clash Macaron Android UI Preview" width="100%" />
   </picture>
 </p>
 
-> **Soft Macaron 60-30-10 Design System**: **Vanilla Oat Patisserie (`#F7F3EC`)** Light mode eliminates harsh `#FFFFFF` glare, while **Midnight Cocoa (`#1F1C22`)** Dark mode pairs warm muted plum surfaces with pastel inks. Every primary/secondary text pair and all 5 semantic Macaron badges are unit-tested for WCAG AA/AAA contrast.
+Supports Light and Dark themes (system-following or manual) and Simplified Chinese, English, and Japanese localization.
 
 ---
 
-## Highlights
+## Features
 
-| Capability | Engineering Implementation |
+| Area | Details |
 | --- | --- |
-| **Pure-Rust Mobile UI** | Built with **Slint 1.19** (`android-activity` + Skia OpenGL ES hardware renderer) — zero WebView, zero Electron, zero heavy JVM UI framework overhead |
-| **Bundled SIL-OFL CJK Font** | Ships deterministic subsetted `MacaronSansCJK.ttf` (instantiated from Noto Sans SC) with a CI gate asserting 100% UI glyph coverage across OEMs |
-| **Zero-Tofu Region Badges** | UTF-8-safe Regional Indicator transliteration turns flag emojis (`🇭🇰`, `🇯🇵`, `🇺🇸`) into crisp Soft Macaron `[HK]` / `[JP]` / `[US]` badges |
-| **Dual-Process Isolation** | Reclaimable main UI process separated from a dedicated `:vpn` process running Go `c-shared` `libclash.so` (Mihomo v1.19.35 + `sing-tun` gVisor) capped at `GOMEMLIMIT=48 MiB`, `GOGC=25`, and `75% RLIMIT_NOFILE` |
-| **Zero-TCP Private IPC** | Served by a Go UDS authenticating gateway at `noBackupFilesDir/ipc/mihomo.sock` (`0700` private dir + `0600` pre-serve permissions) enforcing constant-time **256-bit OS-CSPRNG Bearer token** verification per session — TCP `:9090` is never opened |
-| **Offline Route Preview** | Test any domain/IP + port + TCP/UDP against active rules before starting the VPN using a pure-Rust NFA matcher and proxy-group chain resolver |
-| **Bundled Offline GeoData & Instant Boot** | Ships SHA-256 verified `geoip.metadb`, `GeoIP.dat`, and `GeoSite.dat` inside APK assets with pre-core Android DNS seeding and automatic port fallback (`< 300ms` real-device cold start on Wi-Fi or cellular) |
-| **Live-Speed Notification & Mode Switch** | Persistent status bar notification displays real-time upload/download throughput and provides one-tap **Rule / Global / Direct** switching plus Disconnect |
-| **Offline Latency Probing & Persistent Cache** | Probe proxy latencies even while disconnected; selected nodes and latency results persist atomically (`delay_cache.yaml`, 30-min TTL) across reconnects, mode switches, and restarts |
-| **Flexible Profile Import** | Supports `clash://` &amp; `mihomo://` deep links (rejecting `install-plugin` and non-`http(s)` targets), multi-strategy subscription fetching (Clash YAML / Base64 / share URIs), clipboard paste, Android SAF YAML file picker, and lossless desktop-compatible storage |
-| **Per-App Presets & Anti-Kill Persistence** | Per-App Proxy (All / Allowlist / Disallowlist with one-tap Smart Proxy & Bypass CN presets and automatic self-exclusion), auto Hide-from-Recents while connected (shields against OEM Clear-All killers), Battery Optimization badge, Always-On VPN shortcut, Quick Settings Tile, and opt-in Boot Auto-Start |
-| **In-App Auto & Manual Updater** | Built-in GitHub Releases checker with streaming download, `SHA256SUMS.txt` verification, and `FileProvider` in-place APK installation signed by a permanent release key |
-| **Unified Desktop Ecosystem** | Shares unified brand icon, Soft Macaron 60-30-10 palette, and lossless YAML compatibility with [Clash Macaron Desktop](https://github.com/nix18/clash-macaron) |
-| **Android 15+ 16KB ELF Ready** | Both `libclash_macaron.so` and `libclash.so` are linked with `-Wl,-z,max-page-size=16384` and verified via `llvm-readelf` in CI |
+| **Native Rust UI** | Built on Slint 1.19 (`android-activity` + Skia OpenGL ES), without WebView or Jetpack Compose |
+| **Bundled CJK Font** | Ships a subsetted `MacaronSansCJK.ttf` (from Noto Sans SC) checked in CI for 100% UI glyph coverage to avoid missing-glyph boxes across OEMs |
+| **Region Code Tags** | Converts Unicode flag sequences (`🇭🇰`, `🇯🇵`, `🇺🇸`) in node names into `[HK]` / `[JP]` / `[US]` text badges |
+| **Dual-Process Isolation** | Separates the reclaimable UI process from `:vpn`, which runs Go `c-shared` `libclash.so` (Mihomo v1.19.35 + `sing-tun` gVisor, MTU `1500`, `GOMEMLIMIT=36 MiB`, `GOGC=20`, `75% RLIMIT_NOFILE` guard) |
+| **Private UDS IPC** | Communicates over `noBackupFilesDir/ipc/mihomo.sock` (`0700` dir, `0600` socket) authenticated with a per-session 256-bit CSPRNG Bearer token; TCP `:9090` is never opened |
+| **Configurable Latency Tests** | Supports **True URL (default)**, **TCPing**, and **Ping** (unprivileged async `SOCK_DGRAM` ICMP/ICMPv6) with configurable concurrency (`4 / 8 / 16 / 32`), offline probing, and persisted delay/selection cache (30-min TTL) |
+| **Offline Route Preview** | Test any domain/IP + port + TCP/UDP against active rules before starting the VPN to inspect matched rules and proxy-group chains |
+| **Bundled GeoData** | Packages SHA-256 verified `geoip.metadb`, `GeoIP.dat`, and `GeoSite.dat` inside APK assets, seeds system upstream DNS before core startup, and handles local mixed-port conflicts automatically |
+| **Live-Speed Notification** | Persistent notification displays real-time up/down speed and provides quick **Rule / Global / Direct** mode switches and Disconnect |
+| **Profile Import & Interop** | Supports `clash://` / `mihomo://` deep links (rejecting `install-plugin` and non-`http(s)` URLs), clipboard paste, Android SAF local YAML picker, Base64/URI subscription parsing, and YAML compatibility with [Clash Macaron Desktop](https://github.com/nix18/clash-macaron) |
+| **Per-App Proxy & Persistence** | All / Allowlist / Disallowlist modes with one-tap presets (always excludes itself to prevent loops), optional Hide-from-Recents while connected, Battery Optimization status & Always-On VPN shortcut, Quick Settings Tile, and opt-in Boot Auto-Start |
+| **In-App Updater** | Automatic or manual GitHub Releases check, streaming download, `SHA256SUMS.txt` verification, and in-place `FileProvider` APK install with a persistent release signing key |
+| **Android 15+ 16KB ELF** | Links both `libclash_macaron.so` and `libclash.so` with `-Wl,-z,max-page-size=16384`, verified via `llvm-readelf` in CI |
 
 ---
 
@@ -71,68 +70,61 @@
   <img src="images/architecture-diagram.svg" alt="Clash Macaron Android Dual-Process Architecture" width="100%" />
 </p>
 
-### Hardened Reliability Contracts
-- **`android_fdsan` Compliance**: `ClashVpnService` transfers sole TUN file-descriptor ownership to Go via `pfd.detachFd()` and never double-closes it; on startup failure, Go closes the detached fd exactly once.
-- **Background UI Hibernation**: `ClashActivity.onPause()` signals `nativeOnLifecyclePause(true)` to pause the 1 Hz telemetry loop while backgrounded, preserving battery and letting Android reclaim the UI cleanly without interrupting `:vpn`.
-- **Coalesced Delay Streaming**: Latency probes run under `Semaphore(8)` and coalesce updates every `200ms` to avoid UI jank on large subscriptions.
-- **Crash-Safe Atomic Persistence**: YAML configs are written via sibling temp file + `fsync` + atomic `rename`, automatically backing up corrupted files to `.bak.<timestamp>` before recovery.
+### Implementation Notes
+- **TUN FD Ownership**: `ClashVpnService` transfers ownership via `pfd.detachFd()` to Go `nativeStartTun`; Kotlin never closes the detached descriptor again, avoiding `android_fdsan` crashes.
+- **Foreground/Background Memory Management**: When backgrounded, the UI process pauses telemetry polling, clears inactive list models and `MMDB_CACHE`, and calls Bionic `mallopt(M_PURGE_ALL / M_PURGE)` to return idle allocator pages. Full `/connections` and `/cm-logs` polling only runs while the Diagnostics overlay is open (Home uses lightweight `/cm-stats`). The `:vpn` process runs `runtime.GC(); debug.FreeOSMemory()` shortly after startup and hosts `BootReceiver`, `VpnKeepAliveReceiver`, and `ClashTileService` to avoid waking the UI process in the background.
+- **Coalesced Delay Updates**: Batch latency probe updates are coalesced every `200ms` to avoid UI jank on large node lists.
+- **Atomic Config Writes**: YAML configs write via temp file + `fsync` + atomic `rename`, backing up corrupted files to `.bak.<timestamp>` before recovery.
 
 ---
 
-## Android Permissions &amp; Privacy
+## Permissions & Privacy
 
-Clash Macaron Android contains **zero analytics SDKs, zero ads, and zero telemetry uploads**, and sets `android:allowBackup="false"` so subscription URLs and secrets never leave the device via cloud backup.
+Clash Macaron Android includes no analytics SDKs, ads, or telemetry uploads, and sets `android:allowBackup="false"` so subscription URLs and credentials are excluded from cloud backup.
 
-| Permission | Purpose | Scope &amp; Control |
+| Permission | Purpose | Notes |
 | --- | --- | --- |
-| `INTERNET` / `ACCESS_NETWORK_STATE` | Outbound proxy connections, subscription downloads, and upstream DNS change tracking | Core requirement |
-| `BIND_VPN_SERVICE` (system-protected) | Establishes the device-wide `VpnService` TUN interface | Activated only after explicit user action and Android VPN consent |
-| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keeps `:vpn` running reliably on Android 14+ with a low-priority status notification | Active only while VPN is connected |
-| `POST_NOTIFICATIONS` | Displays the ongoing connection notification and one-tap Stop action on Android 13+ | Optional; VPN still functions if denied |
-| `QUERY_ALL_PACKAGES` | Populates the local **Settings → Per-App Proxy** application picker | **Strictly on-device; installed package lists are never transmitted** |
-| `RECEIVE_BOOT_COMPLETED` | Enables `BootReceiver` to restore VPN after device reboot | **Disabled by default in manifest**; enabled only when toggled on by the user |
+| `INTERNET` / `ACCESS_NETWORK_STATE` | Proxy traffic, subscription fetches, and upstream DNS tracking | Required |
+| `BIND_VPN_SERVICE` | Creates the Android `VpnService` TUN interface | Active only after user taps Connect and approves Android VPN consent |
+| `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_SPECIAL_USE` | Keeps `:vpn` running on Android 14+ with a status notification | Active only while VPN is connected |
+| `POST_NOTIFICATIONS` | Displays live speed notification and quick actions on Android 13+ | Optional; VPN works if denied |
+| `QUERY_ALL_PACKAGES` | Lists installed apps in **Settings → Per-App Proxy** | Local only; never uploaded |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Prompts to exempt the app from battery restrictions | Requested only when tapped in Settings |
+| `RECEIVE_BOOT_COMPLETED` | Restores VPN on reboot via `BootReceiver` | Disabled by default; enabled only if toggled on in Settings |
 
-### GrapheneOS &amp; Hardened Android FAQ (Memory DCL)
-- **No External Binary Execution**: Mihomo is embedded as a standard APK-packaged shared library (`libclash.so`), never unpacked or `exec()`'d from writable app storage — respecting Android W^X and `noexec` policies.
-- **GrapheneOS Note**: Clash Macaron neither downloads nor executes dynamic code at runtime. If strict per-app *Exploit Protection* flags Go's runtime memory mappings or OEM GLES shaders on GrapheneOS, review `Settings → Apps → Clash Macaron → Exploit protection` (specifically **Dynamic code loading via memory (DCL)** or **Enable native code debugging**).
+### GrapheneOS / Hardened Android Note
+- Mihomo is packaged as a standard APK native library (`libclash.so`) and is never extracted or executed from writable storage (compatible with W^X and `noexec`).
+- If strict *Exploit Protection* on GrapheneOS flags Go runtime or GLES memory mappings, check **Dynamic code loading via memory (DCL)** or **Enable native code debugging** under `Settings → Apps → Clash Macaron → Exploit protection`.
 
 ---
 
-## 3-Tier Zero-Cheat CI &amp; Emulator Verification
+## CI Verification
 
-Every pull request and release tag passes three independent automated gates:
+Every PR and release runs three automated stages:
 
-1. **Tier 1 — Host Rust, Headless Slint UI &amp; Font Coverage**
-   - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`
-   - Covers `cm-types` WCAG &amp; lossless config tests, `cm-core` offline route preview &amp; Bearer IPC tests, `cm-ui` `i-slint-backend-testing` walkthrough, and `cm-android` bridge unit tests
-   - `python3 scripts/subset_font.py --verify-coverage` verifies 100% glyph coverage
-   - Verifies Android `cargo ndk` cross-compilation on both `arm64-v8a` &amp; `x86_64` (default release and `ci-walkthrough` features) plus Go UDS authenticating gateway unit tests (`go test ./...`)
-2. **Tier 2 — 16KB ELF Alignment Verification**
-   - `scripts/verify_elf_16kb.sh` unpacks every `lib/*/*.so` inside the APK and asserts every `PT_LOAD` segment has `Align == 0x4000` or `0x10000` via `llvm-readelf -lW`
-3. **Tier 3 — Real Android API 34 x86_64 KVM Emulator Walkthrough (`scripts/ci_walkthrough.py`)**
-   - **Real Touch &amp; Visual Assertions**: Uses a debug-only, strictly read-only geometry probe solely to read live widget coordinates, then sends real `adb shell input tap` events across all 4 tabs and Light/Dark toggles, asserting non-black rendering, Vanilla Oat &amp; Midnight Cocoa palette pixels, zero element clipping, and `> 4%` visual diff between screens
-   - **Real Deep Link, `:vpn` Tunnel &amp; Proxy Loopback**: Fires a live `clash://install-config?...` intent, taps Connect + the real Android VPN consent dialog, verifies both main and `:vpn` processes exist, verifies TCP `:9090` is NOT listening, sends a real HTTP request through Mihomo's `127.0.0.1:7890` mixed proxy expecting `200 OK (CLASH_MACARON_PROXY_OK)`, checks `:vpn` `Total PSS < 110 MB`, tests Home/relaunch persistence, and disconnects cleanly
-   - **Hard Crash/ANR/Panic/FDSAN Logcat Gate**: Fails immediately on any app-scoped `FATAL EXCEPTION`, `Fatal signal`, `ANR in`, `panicked at`, `SIGSEGV`, `SIGABRT`, `fdsan`, `JNI DETECTED ERROR`, `JNI ERROR`, or `SecurityException`
+1. **Host Checks**: `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `python3 scripts/subset_font.py --verify-coverage`, Go `go test ./...`, and `arm64-v8a` / `x86_64` `cargo ndk` cross-compilation.
+2. **16KB ELF Alignment Check**: `scripts/verify_elf_16kb.sh` unpacks every `lib/*/*.so` in the APK and verifies all `PT_LOAD` segments align to `0x4000` or `0x10000` via `llvm-readelf -lW`.
+3. **Android API 34 KVM Emulator E2E Test (`scripts/ci_walkthrough.py`)**: Drives all tabs and theme switches via `adb shell input tap`, imports a test profile over `clash://`, establishes the VPN tunnel, verifies both UI and `:vpn` processes are alive, asserts TCP `:9090` is closed, verifies a live HTTP request through `127.0.0.1:7890`, checks `:vpn` `Total PSS < 110 MB`, tests background/relaunch persistence, and scans logcat for zero app-scoped crashes or JNI/fdsan errors.
 
 ---
 
 ## Building Locally
 
 ### Prerequisites
-- **Rust** `stable` with `aarch64-linux-android` &amp; `x86_64-linux-android` targets + [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk)
+- **Rust** `stable` (`aarch64-linux-android` & `x86_64-linux-android` targets) + [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk)
 - **Go** `1.23+`
-- **JDK** `17` &amp; **Gradle** `8.11.1`
-- **Android SDK** (API 35) &amp; **Android NDK** `30.0.16248370`
-- **Python 3** (`fonttools` for font subsetting; `Pillow` for emulator walkthrough)
+- **JDK** `17` & **Gradle** `8.11.1`
+- **Android SDK** (API 35) & **Android NDK** `30.0.16248370`
+- **Python 3** (`fonttools` for font subsetting; `Pillow` for emulator tests)
 
-### Build Commands (`arm64-v8a`)
+### Build Steps (`arm64-v8a`)
 
 ```bash
 # 1. Run host Rust tests & font coverage check
 (cd rust && cargo test --workspace)
 python3 scripts/subset_font.py --verify-coverage
 
-# 2. Build Go Mihomo c-shared library (libclash.so, 16KB page-aligned)
+# 2. Build Go Mihomo c-shared library (libclash.so, 16KB aligned)
 export NDK="$ANDROID_HOME/ndk/30.0.16248370"
 mkdir -p android/app/src/main/jniLibs/arm64-v8a
 (
@@ -156,12 +148,12 @@ mkdir -p android/app/src/main/jniLibs/arm64-v8a
     build -p cm-android --release
 )
 
-# 4. Assemble APK & verify 16KB ELF alignment
+# 4. Assemble APK & check 16KB ELF alignment
 (cd android && gradle assembleRelease -PabiFilter=arm64-v8a)
 bash scripts/verify_elf_16kb.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
 ```
 
-### Run the Emulator Walkthrough Locally
+### Run Emulator E2E Test Locally
 
 ```bash
 python3 scripts/ci_walkthrough.py \
@@ -171,9 +163,9 @@ python3 scripts/ci_walkthrough.py \
 
 ---
 
-## License &amp; Attributions
+## License & Credits
 
-- Source code is licensed under **[GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE)**.
-- UI powered by **[Slint](https://slint.dev/)** (GPLv3-compatible open-source license).
-- Proxy core powered by **[MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)** (GPL-3.0).
-- Bundled font `MacaronSansCJK.ttf` is subsetted from Google **[Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC)** under the **SIL Open Font License 1.1 (OFL-1.1)**.
+- Source code: [GNU General Public License v3.0 or later (GPL-3.0-or-later)](LICENSE)
+- UI framework: [Slint](https://slint.dev/)
+- Proxy core: [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) (GPL-3.0)
+- Bundled font `MacaronSansCJK.ttf` is subsetted from [Noto Sans SC](https://fonts.google.com/noto/specimen/Noto+Sans+SC) (SIL OFL-1.1)
