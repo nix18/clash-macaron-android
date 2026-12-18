@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="images/macaron-logo.svg" alt="Clash Macaron Android Logo" width="112" height="112" />
+  <img src="images/macaron-logo.png" alt="Clash Macaron Android Logo" width="112" height="112" />
 
   <h1>Clash Macaron Android</h1>
 
@@ -34,9 +34,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/macaron-android-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="images/macaron-android-light.svg" />
-    <img src="images/macaron-android-light.svg" alt="Clash Macaron Android 画面プレビュー" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/preview-android-ja-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="images/preview-android-ja-light.png" />
+    <img src="images/preview-android-ja-light.png" alt="Clash Macaron Android 実際の画面プレビュー" width="100%" />
   </picture>
 </p>
 
@@ -54,8 +54,13 @@
 | **デュアルプロセス分離** | 回収可能な UI プロセスと独立した `:vpn` プロセスを完全分離。Go `c-shared` `libclash.so`（Mihomo v1.19.35 + `sing-tun` gVisor）に `GOMEMLIMIT=48 MiB`・`GOGC=25`・`75% RLIMIT_NOFILE` ガードを搭載 |
 | **ゼロ TCP プライベート IPC** | Go 製 UDS 認証ゲートウェイが `noBackupFilesDir/ipc/mihomo.sock`（`0700` プライベートディレクトリ・待受開始前に `0600` 固定）で稼働し、セッション毎にローテーションされる **定数時間比較 256-bit CSPRNG Bearer トークン** を厳格検証。TCP `:9090` は一切公開しません |
 | **オフライン経路プレビュー** | VPN 起動前でもドメイン・IP・ポート・TCP/UDP を入力して、純 Rust NFA ルールエンジンによる一致ルールと最終出口チェーンを即座に確認可能 |
-| **柔軟なプロファイル取込** | `clash://`・`mihomo://` ディープリンク（`install-plugin` や非 `http(s)` URL を厳格に拒否）、クリップボード貼付、Android SAF YAML 選択、デスクトップ互換のロスレス YAML 保存 |
-| **Android ネイティブ連携** | アプリ別プロキシ（全体 / 許可リスト / 除外リスト・自アプリ自動除外）、LAN バイパス経路補集合、IPv6 TUN、クイック設定タイル、オプトイン式起動時自動接続 |
+| **GeoData 内蔵＆高速コールドスタート** | SHA-256 検証済み `geoip.metadb` / `GeoIP.dat` / `GeoSite.dat` を APK に同梱し、コア起動前の Android DNS 注入とポート衝突回避で Wi-Fi・モバイル回線とも初回接続を高速化（実機 `< 300ms`） |
+| **通知バー速度表示＆ワンタップ切替** | ステータスバー通知にリアルタイム上下速度を表示し、通知上から直接 **ルール / グローバル / ダイレクト** 切替と VPN 切断を実行可能 |
+| **未接続時レイテンシ計測＆キャッシュ永続化** | VPN 未接続時でも遅延計測が可能。選択ノードと遅延キャッシュ（30 分 TTL）を原子保存し、再起動や再接続でも状態を維持 |
+| **柔軟なプロファイル取込** | `clash://`・`mihomo://` ディープリンク（`install-plugin` や非 `http(s)` URL を厳格に拒否）、マルチ戦略サブスクリプション取得（YAML / Base64 / 共有 URI）、クリップボード貼付、Android SAF YAML 選択、デスクトップ互換のロスレス YAML 保存 |
+| **アプリ別プリセット＆バックグラウンド常駐強化** | アプリ別プロキシ（全体 / 許可 / 除外＋ワンタップ「スマートプロキシ / 中国バイパス」プリセット、自アプリ自動除外）、接続中の履歴カード自動非表示（OEM 一括終了対策）、バッテリー最適化除外・常時接続 VPN 案内、クイック設定タイル、オプトイン式自動起動 |
+| **アプリ内自動 / 手動アップデート** | GitHub Releases の自動・手動チェック、ストリーミング取得、`SHA256SUMS.txt` 厳格検証、`FileProvider` による固定署名シームレス上書き更新に対応 |
+| **デスクトップ版との統一ブランド** | デスクトップ版 [Clash Macaron](https://github.com/nix18/clash-macaron) と統一アプリアイコン・ソフトマカロン配色・ロスレス YAML 互換性を共有 |
 | **Android 15+ 16KB ELF 対応** | `libclash_macaron.so`・`libclash.so` ともに `-Wl,-z,max-page-size=16384` でリンクし、`llvm-readelf` により CI で自動検証 |
 
 ---

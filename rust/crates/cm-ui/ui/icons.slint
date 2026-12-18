@@ -6,13 +6,13 @@ export component MacaronMascot inherits Rectangle {
     in property <length> size: 38px;
     width: size;
     height: size;
-    border-radius: size / 2;
-    background: Theme.accent-primary-soft;
-    border-width: 1.5px;
-    border-color: Theme.lavender-border;
+    border-radius: size * 0.24;
+    background: Theme.is-dark ? #2C2836 : #F7F3EC;
+    border-width: 1.2px;
+    border-color: Theme.is-dark ? #443E54 : #E8E0D4;
     clip: true;
 
-    // Twin Android antennae stalks
+    // Unified Style A: Soft Taro outer cat ears
     Path {
         width: 100%;
         height: 100%;
@@ -20,12 +20,11 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        stroke: Theme.accent-primary;
-        stroke-width: 2.6px;
-        commands: "M 23 19 L 17 11 M 41 19 L 47 11";
+        fill: Theme.is-dark ? #B5A7E3 : #A89AD8;
+        commands: "M 13.5 29 C 12.2 18 13.5 10.5 17.5 10.0 C 20.5 9.6 25.0 13.5 28.5 18.0 L 23.0 29.0 Z M 50.5 29 C 51.8 18 50.5 10.5 46.5 10.0 C 43.5 9.6 39.0 13.5 35.5 18.0 L 41.0 29.0 Z";
     }
 
-    // Left Mint antenna pearl
+    // Inner cat ear shading (soft depth)
     Path {
         width: 100%;
         height: 100%;
@@ -33,11 +32,11 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: Theme.mint-fg;
-        commands: "M 13.2 10.5 A 3.4 3.4 0 1 0 20.0 10.5 A 3.4 3.4 0 1 0 13.2 10.5 Z";
+        fill: Theme.is-dark ? #8F80C2 : #8D7EC2;
+        commands: "M 16.0 24.5 C 15.6 18.2 16.4 13.8 18.5 13.4 C 20.2 13.1 23.2 15.6 25.2 18.8 L 21.5 25.2 Z M 48.0 24.5 C 48.4 18.2 47.6 13.8 45.5 13.4 C 43.8 13.1 40.8 15.6 38.8 18.8 L 42.5 25.2 Z";
     }
 
-    // Right Peach antenna pearl
+    // Patisserie Mint bottom macaron shell
     Path {
         width: 100%;
         height: 100%;
@@ -45,8 +44,34 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: Theme.peach-fg;
-        commands: "M 44.0 10.5 A 3.4 3.4 0 1 0 50.8 10.5 A 3.4 3.4 0 1 0 44.0 10.5 Z";
+        fill: Theme.is-dark ? #6FB89D : #74B99F;
+        commands: "M 11.5 40.5 L 52.5 40.5 C 52.8 49.5 44.5 55.0 32.0 55.0 C 19.5 55.0 11.2 49.5 11.5 40.5 Z";
+    }
+
+    // Bottom shell pied rim highlight
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: Theme.is-dark ? #82C7AE : #8AC7B0;
+        commands: "M 11.0 40.5 C 11.0 38.4 12.6 37.5 15.0 37.5 L 49.0 37.5 C 51.4 37.5 53.0 38.4 53.0 40.5 C 53.0 42.6 51.4 43.4 49.0 43.4 L 15.0 43.4 C 12.6 43.4 11.0 42.6 11.0 40.5 Z";
+    }
+
+    // Warm Vanilla Cream wave filling
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 64;
+        viewbox-height: 64;
+        fill: #F7F0E0;
+        stroke: #E4DAC7;
+        stroke-width: 0.9px;
+        commands: "M 12.0 33.5 C 18.0 31.5 26.0 34.5 32.0 33.0 C 38.0 31.5 46.0 31.5 52.0 33.5 L 52.0 40.2 C 46.0 42.2 38.0 40.2 32.0 41.2 C 26.0 42.2 18.0 41.8 12.0 40.2 Z";
     }
 
     // Soft Taro Lavender top macaron dome
@@ -57,13 +82,11 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: Theme.is-dark ? #B8ACE6 : #8D7EC0;
-        stroke: Theme.lavender-fg;
-        stroke-width: 1.2px;
-        commands: "M 14 31 C 14 19 22 14 32 14 C 42 14 50 19 50 31 Z";
+        fill: Theme.is-dark ? #B5A7E3 : #A89AD8;
+        commands: "M 11.2 32.2 C 11.2 20.5 20.0 15.2 32.0 15.2 C 44.0 15.2 52.8 20.5 52.8 32.2 Z";
     }
 
-    // Vanilla milk-cream scalloped filling
+    // Top shell pied lip
     Path {
         width: 100%;
         height: 100%;
@@ -71,13 +94,11 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: #F9F2E7;
-        stroke: Theme.border;
-        stroke-width: 1px;
-        commands: "M 12 31 Q 16 28.5 20 31 Q 24 33.5 28 31 Q 32 28.5 36 31 Q 40 33.5 44 31 Q 48 28.5 52 31 L 52 38.5 Q 48 41 44 38.5 Q 40 36 36 38.5 Q 32 41 28 38.5 Q 24 36 20 38.5 Q 16 41 12 38.5 Z";
+        fill: Theme.is-dark ? #9B8CCC : #9384C7;
+        commands: "M 10.6 32.5 C 10.6 30.6 12.2 29.8 14.5 29.8 L 49.5 29.8 C 51.8 29.8 53.4 30.6 53.4 32.5 C 53.4 34.4 51.8 35.2 49.5 35.2 L 14.5 35.2 C 12.2 35.2 10.6 34.4 10.6 32.5 Z";
     }
 
-    // Mint bottom macaron shell
+    // Clean minimal espresso dot eyes
     Path {
         width: 100%;
         height: 100%;
@@ -85,13 +106,11 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: Theme.is-dark ? #7EC2A5 : #8DC9AE;
-        stroke: Theme.mint-fg;
-        stroke-width: 1.2px;
-        commands: "M 14 39 L 50 39 C 50 47.5 43 52 32 52 C 21 52 14 47.5 14 39 Z";
+        fill: #352F42;
+        commands: "M 20.6 28.0 A 2.1 2.4 0 1 0 24.8 28.0 A 2.1 2.4 0 1 0 20.6 28.0 Z M 39.2 28.0 A 2.1 2.4 0 1 0 43.4 28.0 A 2.1 2.4 0 1 0 39.2 28.0 Z";
     }
 
-    // Rosy sakura cheeks
+    // Cream halo behind the routing lightning spark
     Path {
         width: 100%;
         height: 100%;
@@ -99,11 +118,11 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: Theme.is-dark ? #E6A9B288 : #F4B9C3BB;
-        commands: "M 18.5 26.5 A 2.6 1.7 0 1 0 23.7 26.5 A 2.6 1.7 0 1 0 18.5 26.5 Z M 40.3 26.5 A 2.6 1.7 0 1 0 45.5 26.5 A 2.6 1.7 0 1 0 40.3 26.5 Z";
+        fill: #FAF5EA;
+        commands: "M 36.2 28.6 L 23.8 40.6 L 30.4 40.6 L 27.6 50.6 L 40.4 37.8 L 33.8 37.8 Z";
     }
 
-    // Kawaii cocoa eyes
+    // Mint-to-Lavender signature routing lightning spark (upper mint facet + lower lavender facet)
     Path {
         width: 100%;
         height: 100%;
@@ -111,11 +130,9 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        fill: #3B3230;
-        commands: "M 23.2 23.2 A 2.1 2.1 0 1 0 27.4 23.2 A 2.1 2.1 0 1 0 23.2 23.2 Z M 36.6 23.2 A 2.1 2.1 0 1 0 40.8 23.2 A 2.1 2.1 0 1 0 36.6 23.2 Z";
+        fill: #37C799;
+        commands: "M 35.1 30.4 L 25.9 39.6 L 31.6 39.6 L 32.8 38.6 L 33.2 36.4 Z";
     }
-
-    // Gentle smile curve
     Path {
         width: 100%;
         height: 100%;
@@ -123,9 +140,8 @@ export component MacaronMascot inherits Rectangle {
         viewbox-y: 0;
         viewbox-width: 64;
         viewbox-height: 64;
-        stroke: #3B3230;
-        stroke-width: 1.8px;
-        commands: "M 28.5 26.4 Q 32 29.6 35.5 26.4";
+        fill: #6458AE;
+        commands: "M 32.4 38.6 L 38.2 38.6 L 29.0 48.8 L 31.5 39.6 Z";
     }
 }
 

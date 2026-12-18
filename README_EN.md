@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="images/macaron-logo.svg" alt="Clash Macaron Android Logo" width="112" height="112" />
+  <img src="images/macaron-logo.png" alt="Clash Macaron Android Logo" width="112" height="112" />
 
   <h1>Clash Macaron Android</h1>
 
@@ -34,9 +34,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/macaron-android-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="images/macaron-android-light.svg" />
-    <img src="images/macaron-android-light.svg" alt="Clash Macaron Android Preview" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/preview-android-en-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="images/preview-android-en-light.png" />
+    <img src="images/preview-android-en-light.png" alt="Clash Macaron Android Real UI Preview" width="100%" />
   </picture>
 </p>
 
@@ -54,8 +54,13 @@
 | **Dual-Process Isolation** | Reclaimable main UI process separated from a dedicated `:vpn` process running Go `c-shared` `libclash.so` (Mihomo v1.19.35 + `sing-tun` gVisor) capped at `GOMEMLIMIT=48 MiB`, `GOGC=25`, and `75% RLIMIT_NOFILE` |
 | **Zero-TCP Private IPC** | Served by a Go UDS authenticating gateway at `noBackupFilesDir/ipc/mihomo.sock` (`0700` private dir + `0600` pre-serve permissions) enforcing constant-time **256-bit OS-CSPRNG Bearer token** verification per session — TCP `:9090` is never opened |
 | **Offline Route Preview** | Test any domain/IP + port + TCP/UDP against active rules before starting the VPN using a pure-Rust NFA matcher and proxy-group chain resolver |
-| **Flexible Profile Import** | Supports `clash://` &amp; `mihomo://` deep links (rejecting `install-plugin` and non-`http(s)` targets), clipboard paste, Android SAF YAML file picker, and lossless desktop-compatible YAML storage |
-| **Native Android Integration** | Per-App Proxy (All / Allowlist / Disallowlist with automatic self-exclusion), LAN bypass CIDR complement, IPv6 TUN, Quick Settings Tile, and opt-in Boot Auto-Start |
+| **Bundled Offline GeoData & Instant Boot** | Ships SHA-256 verified `geoip.metadb`, `GeoIP.dat`, and `GeoSite.dat` inside APK assets with pre-core Android DNS seeding and automatic port fallback (`< 300ms` real-device cold start on Wi-Fi or cellular) |
+| **Live-Speed Notification & Mode Switch** | Persistent status bar notification displays real-time upload/download throughput and provides one-tap **Rule / Global / Direct** switching plus Disconnect |
+| **Offline Latency Probing & Persistent Cache** | Probe proxy latencies even while disconnected; selected nodes and latency results persist atomically (`delay_cache.yaml`, 30-min TTL) across reconnects, mode switches, and restarts |
+| **Flexible Profile Import** | Supports `clash://` &amp; `mihomo://` deep links (rejecting `install-plugin` and non-`http(s)` targets), multi-strategy subscription fetching (Clash YAML / Base64 / share URIs), clipboard paste, Android SAF YAML file picker, and lossless desktop-compatible storage |
+| **Per-App Presets & Anti-Kill Persistence** | Per-App Proxy (All / Allowlist / Disallowlist with one-tap Smart Proxy & Bypass CN presets and automatic self-exclusion), auto Hide-from-Recents while connected (shields against OEM Clear-All killers), Battery Optimization badge, Always-On VPN shortcut, Quick Settings Tile, and opt-in Boot Auto-Start |
+| **In-App Auto & Manual Updater** | Built-in GitHub Releases checker with streaming download, `SHA256SUMS.txt` verification, and `FileProvider` in-place APK installation signed by a permanent release key |
+| **Unified Desktop Ecosystem** | Shares unified brand icon, Soft Macaron 60-30-10 palette, and lossless YAML compatibility with [Clash Macaron Desktop](https://github.com/nix18/clash-macaron) |
 | **Android 15+ 16KB ELF Ready** | Both `libclash_macaron.so` and `libclash.so` are linked with `-Wl,-z,max-page-size=16384` and verified via `llvm-readelf` in CI |
 
 ---

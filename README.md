@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="images/macaron-logo.svg" alt="Clash Macaron Android Logo" width="112" height="112" />
+  <img src="images/macaron-logo.png" alt="Clash Macaron Android Logo" width="112" height="112" />
 
   <h1>Clash Macaron Android</h1>
 
@@ -34,9 +34,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/macaron-android-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="images/macaron-android-light.svg" />
-    <img src="images/macaron-android-light.svg" alt="Clash Macaron Android 界面预览" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="images/preview-android-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="images/preview-android-light.png" />
+    <img src="images/preview-android-light.png" alt="Clash Macaron Android 真实界面预览" width="100%" />
   </picture>
 </p>
 
@@ -54,8 +54,13 @@
 | **双进程隔离与低内存** | 主 UI 进程后台可随时被系统回收；独立 `:vpn` 进程运行 Go `c-shared` `libclash.so`（Mihomo v1.19.35 + `sing-tun` gVisor），内置 `GOMEMLIMIT=48 MiB`、`GOGC=25` 与 `75% RLIMIT_NOFILE` 句柄护栏 |
 | **零 TCP 暴露私有 IPC** | 由 Go UDS 鉴权网关在 `noBackupFilesDir/ipc/mihomo.sock`（`0700` 私有目录 + 服务启动前即锁定 `0600` 权限）提供服务，强制校验每次会话轮换的 **恒定时间比对 256-bit CSPRNG Bearer Token**，彻底关闭 TCP `:9090` |
 | **离线路由推演（Route Preview）** | 无需启动 VPN 即可输入 `域名/IP + 端口 + TCP/UDP`，使用纯 Rust NFA 规则引擎实时预览命中规则与完整策略组跳转链 |
-| **配置导入与兼容** | 支持 `clash://` / `mihomo://` 深度链接（严格拒绝 `install-plugin` 与非 `http(s)` URL）、剪贴板一键粘贴、Android SAF 本地 YAML 选择，以及无损保留未知字段的桌面端配置兼容 |
-| **Android 深度集成** | 分应用代理（全部 / 白名单 / 黑名单，自动排除自身防止回环）、绕过局域网路由补集、IPv6 TUN、快捷设置磁贴（Quick Settings Tile）与默认关闭的开机自启 |
+| **内置离线 GeoData 与瞬时冷启动** | APK 内置 SHA-256 校验的 `geoip.metadb` / `GeoIP.dat` / `GeoSite.dat`，启动前自动注入 Android 上游 DNS 与端口冲突避让，Wi-Fi / 流量首启秒连（实机冷启动 `< 300ms`） |
+| **状态栏实速与一键切模式** | 常驻通知栏实时展示上下行速率、当前节点与快捷按钮，支持在通知栏直接一键切换 **规则 / 全局 / 直连** 与断开 VPN |
+| **持久化延迟缓存与无连接测速** | 未连接 VPN 时即可直接测速；节点延迟与选中状态原子持久化（30 分钟缓存 TTL），重开 App、启停 VPN 或切换模式均不丢失 |
+| **配置导入与兼容** | 支持 `clash://` / `mihomo://` 深度链接（严格拒绝 `install-plugin` 与非 `http(s)` URL）、剪贴板一键粘贴、Android SAF 本地 YAML 选择、多策略订阅拉取（自动兼容 Clash / Base64 / 节点 URI），以及无损保留未知字段的桌面端配置兼容 |
+| **Android 深度集成与防误杀保活** | 分应用代理（全部 / 白名单 / 黑名单 + 一键「智能代理 / 绕过大陆」预设，自动排除自身防回环）、连接期间自动对最近任务隐藏卡片（防 ColorOS / HyperOS 一键清理误杀）、电池优化白名单与「始终开启 VPN」快捷引导、快捷设置磁贴与默认关闭的开机自启 |
+| **应用内自动 / 手动更新** | 内置 GitHub Releases 更新检查器，支持自动检测、应用内流式下载、`SHA256SUMS.txt` 强校验与 `FileProvider` 一键覆盖安装（全版本固定发布证书签名，无缝升级零冲突） |
+| **桌面端同源品牌生态** | 与桌面版 [Clash Macaron](https://github.com/nix18/clash-macaron) 共享统一品牌图标、马卡龙 60-30-10 配色体系与无损 YAML 配置格式 |
 | **Android 15+ 16KB 页对齐** | Rust (`libclash_macaron.so`) 与 Go (`libclash.so`) 均强制开启 `-Wl,-z,max-page-size=16384`，并通过 `llvm-readelf` 自动化验收 |
 
 ---
