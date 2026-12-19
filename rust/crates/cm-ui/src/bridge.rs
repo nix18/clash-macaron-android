@@ -11,8 +11,8 @@ use crate::{
     ProfileRowItem, ProxyRowItem, RouteHopItem, RuleRowItem, Theme,
 };
 use cm_core::{
-    fuzzy, select_china_bypass_packages, select_recommended_proxy_packages, CoreController,
-    APP_CURRENT_VERSION,
+    fuzzy, normalize_delay_test_url, select_china_bypass_packages,
+    select_recommended_proxy_packages, CoreController, APP_CURRENT_VERSION,
 };
 use cm_types::{
     format_bytes, format_speed, AppConfig, AppLanguage, AppTheme, ConnectionView, CoreCommand,
@@ -20,7 +20,7 @@ use cm_types::{
     ProxyGroupView, ProxyNodeView, RuleView, UiSnapshot, UpdateStatus,
 };
 use parking_lot::Mutex;
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::{Arc, Weak};
@@ -29,6 +29,10 @@ use std::time::{Duration, Instant};
 const BACK_DEBOUNCE_WINDOW: Duration = Duration::from_millis(200);
 const MAX_DISPLAY_RULES: usize = 400;
 const MAX_DISPLAY_LOGS: usize = 200;
+const PROXY_HEADER_ROW_H: f32 = 64.0;
+const PROXY_NODE_ROW_H: f32 = 60.0;
+const PROXY_ROW_SPACING: f32 = 8.0;
+const PROXY_LIST_BOTTOM_PADDING: f32 = 16.0;
 
 struct ProxySyncKey {
     groups: Weak<Vec<ProxyGroupView>>,
@@ -70,6 +74,7 @@ pub struct UiLocalState {
     pub system_dark: bool,
     pub last_applied_system_bars_dark: Option<bool>,
     pub last_applied_hide_from_recents: Option<bool>,
+    pub last_applied_delay_test_url: Option<String>,
     pub last_groups_epoch: Option<u64>,
     pub expanded_groups: HashSet<String>,
     pub proxy_search: String,
@@ -119,6 +124,7 @@ impl UiLocalState {
             system_dark,
             last_applied_system_bars_dark: None,
             last_applied_hide_from_recents: None,
+            last_applied_delay_test_url: None,
             last_groups_epoch: None,
             expanded_groups: HashSet::new(),
             proxy_search: String::new(),
@@ -198,6 +204,14 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
     window.set_delay_test_method(delay_test_method_to_int(
         st.effective_config.delay_test_method,
     ));
+    let delay_url = &st.effective_config.delay_test_url;
+    if window.get_delay_test_url().as_str() != delay_url {
+        window.set_delay_test_url(SharedString::from(delay_url.as_str()));
+    }
+    if st.last_applied_delay_test_url.as_deref() != Some(delay_url.as_str()) {
+        st.last_applied_delay_test_url = Some(delay_url.clone());
+        window.set_delay_test_url_text(SharedString::from(delay_url.as_str()));
+    }
     window.set_delay_test_concurrency(i32::from(st.effective_config.delay_test_concurrency));
 
     let port_str = st.effective_config.mixed_port.to_string();
@@ -594,6 +608,7 @@ pub fn sync_window_from_snapshot(
             st.expanded_groups.insert(first_visible.name.clone());
         }
         st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
+        window.set_proxy_list_viewport_y(0.0);
     }
 
     // Appearance, language & settings controls
@@ -1119,6 +1134,7 @@ pub fn wire_callbacks(
                 st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
             }
             if let Some(w) = weak.upgrade() {
+                w.set_proxy_list_viewport_y(0.0);
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
         });
@@ -1153,6 +1169,7 @@ pub fn wire_callbacks(
                 st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
             }
             if let Some(w) = weak.upgrade() {
+                w.set_proxy_list_viewport_y(0.0);
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
             }
         });
@@ -1174,6 +1191,114 @@ pub fn wire_callbacks(
             }
             if let Some(w) = weak.upgrade() {
                 sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_locate_selected_proxy(move |group_name, viewport_h| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let snap = ctrl.snapshot_clone();
+            let target_group = group_name.as_str();
+            let selected = snap
+                .groups
+                .iter()
+                .find(|g| !g.hidden && g.name == target_group)
+                .and_then(|g| {
+                    if g.now.trim().is_empty() {
+                        return None;
+                    }
+                    let sel = g.all.iter().find(|n| n.name == g.now)?;
+                    Some((g, sel))
+                });
+
+            let Some((group, sel)) = selected else {
+                let lang = state.lock().effective_config.language;
+                let msg = match lang {
+                    AppLanguage::En => "No selected node to locate in this group",
+                    AppLanguage::Ja => "このグループに選択中のノードがありません",
+                    AppLanguage::ZhCn => "该分组当前未选中可定位节点",
+                };
+                show_local_notice(&w, &state, NoticeTone::Info, msg);
+                return;
+            };
+
+            let mut cleared_search = false;
+            {
+                let mut st = state.lock();
+                st.expanded_groups.insert(group.name.clone());
+                let search = st.proxy_search.trim();
+                if !search.is_empty() {
+                    let matched = fuzzy::filter_proxy_nodes(&group.all, search);
+                    if !matched.iter().any(|n| n.name == sel.name) {
+                        st.proxy_search.clear();
+                        cleared_search = true;
+                    }
+                }
+                if st.proxy_hide_offline && (!sel.alive || sel.delay_ms == Some(0)) {
+                    st.proxy_hide_offline = false;
+                }
+                st.proxy_view_rev = st.proxy_view_rev.wrapping_add(1);
+            }
+            if cleared_search {
+                w.set_proxy_search_query(SharedString::default());
+            }
+            sync_window_from_snapshot(&w, &ctrl, platform.as_ref(), &state);
+
+            let rows = w.get_proxy_rows();
+            let row_count = rows.row_count();
+            let mut y = 0.0f32;
+            let mut target_y: Option<f32> = None;
+            let mut target_h = PROXY_NODE_ROW_H;
+            for i in 0..row_count {
+                if let Some(row) = rows.row_data(i) {
+                    let row_h = if row.is_header {
+                        PROXY_HEADER_ROW_H
+                    } else {
+                        PROXY_NODE_ROW_H
+                    };
+                    if !row.is_header
+                        && row.group_name.as_str() == group.name
+                        && row.node_name.as_str() == sel.name
+                    {
+                        target_y = Some(y);
+                        target_h = row_h;
+                    }
+                    y += row_h;
+                    if i + 1 < row_count {
+                        y += PROXY_ROW_SPACING;
+                    }
+                }
+            }
+            let total_content_h = if row_count > 0 {
+                y + PROXY_LIST_BOTTOM_PADDING
+            } else {
+                0.0
+            };
+
+            if let Some(ty) = target_y {
+                let desired_scroll_y = if viewport_h > 0.0 {
+                    let max_scroll = (total_content_h - viewport_h).max(0.0);
+                    (ty + target_h * 0.5 - viewport_h * 0.5).clamp(0.0, max_scroll)
+                } else {
+                    ty.max(0.0)
+                };
+                w.set_proxy_list_viewport_y(if desired_scroll_y <= 0.0 {
+                    0.0
+                } else {
+                    -desired_scroll_y
+                });
+
+                w.invoke_trigger_locate_highlight(
+                    SharedString::from(&group.name),
+                    SharedString::from(&sel.name),
+                );
             }
         });
     }
@@ -1692,6 +1817,47 @@ pub fn wire_callbacks(
                 mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
                     cfg.delay_test_method = method;
                 });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_delay_test_url(move |raw| {
+            let Some(w) = weak.upgrade() else {
+                return;
+            };
+            let lang = state.lock().effective_config.language;
+            match normalize_delay_test_url(raw.as_str()) {
+                Ok(valid) => {
+                    mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                        cfg.delay_test_url = valid.clone();
+                    });
+                    w.set_delay_test_url_text(SharedString::from(valid.as_str()));
+                    let msg = match lang {
+                        AppLanguage::En => format!("True URL target updated: {valid}"),
+                        AppLanguage::Ja => format!("実接続テスト URL を更新しました: {valid}"),
+                        AppLanguage::ZhCn => format!("真连接测速网址已更新：{valid}"),
+                    };
+                    show_local_notice(&w, &state, NoticeTone::Success, msg);
+                }
+                Err(_) => {
+                    let msg = match lang {
+                        AppLanguage::En => {
+                            "Invalid delay test URL: enter a valid http:// or https:// URL"
+                        }
+                        AppLanguage::Ja => {
+                            "テスト URL が無効です: http:// または https:// で始まる有効な URL を入力してください"
+                        }
+                        AppLanguage::ZhCn => {
+                            "测速网址无效：请填写以 http:// 或 https:// 开头的有效地址"
+                        }
+                    };
+                    show_local_notice(&w, &state, NoticeTone::Error, msg);
+                }
             }
         });
     }

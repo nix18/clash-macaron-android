@@ -1,3 +1,5 @@
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android_fonts;
 #[cfg(target_os = "android")]
 mod jni_bridge;
 
@@ -515,6 +517,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
     let data_dir = bridge.no_backup_dir_path();
     let initial_dark = bridge.is_system_dark_mode();
     let initial_locale = bridge.system_locale_tag();
+    android_fonts::register_android_system_font_fallbacks(&initial_locale);
 
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)

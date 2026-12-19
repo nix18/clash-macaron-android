@@ -49,11 +49,11 @@
 | 分類 | 内容 |
 | --- | --- |
 | **ネイティブ Rust UI** | Slint 1.19（`android-activity` + Skia OpenGL ES）で描画。WebView や Jetpack Compose に非依存 |
-| **CJK フォント内蔵** | Noto Sans SC を UI 使用文字向けにサブセット化した `MacaronSansCJK.ttf` を同梱し、CI で 100% カバレッジを検証 |
+| **CJK フォント＆システムフォールバック** | UI 使用文字向けにサブセット化した `MacaronSansCJK.ttf`（CI で 100% カバレッジ検証）に加え、Android の `font_fallback.xml` / `fonts.xml` からシステム CJK・多言語フォントをフォールバック登録し、アプリ名やノード名の文字欠けを防止 |
 | **地域コード表示** | ノード名の国旗絵文字（`🇭🇰` / `🇯🇵` / `🇺🇸` など）を `[HK]` / `[JP]` / `[US]` のテキストタグへ変換 |
 | **デュアルプロセス分離** | 回収可能な UI プロセスと独立した `:vpn` プロセスを分離。`:vpn` 側は Go `c-shared` `libclash.so`（Mihomo v1.19.35 + `sing-tun` gVisor、MTU `1500`、`GOMEMLIMIT=36 MiB`、`GOGC=20`）で稼働 |
 | **プライベート UDS IPC** | `noBackupFilesDir/ipc/mihomo.sock`（ディレクトリ `0700`・ソケット `0600`）で通信し、セッション毎の 256-bit Bearer トークンで認証。TCP `:9090` は公開しません |
-| **3 方式＆同時計測数設定** | **実接続（既定）** / **TCPing** / **Ping（非特権 ICMP）** の 3 方式と `4 / 8 / 16 / 32` 同時計測数に対応。未接続時の遅延計測および 30 分 TTL のローカルキャッシュ保存に対応 |
+| **ノード操作＆3 方式同時計測** | **実接続（既定：コア経由の Web 実遅延を計測、既定 Google `generate_204`・任意 URL 指定および Cloudflare / Apple プリセット対応）** / **TCPing** / **Ping（非特権 ICMP）** と `4 / 8 / 16 / 32` 同時計測数に対応。各プロキシグループ見出しに選択中ノードへのワンタップ位置特定ボタンを搭載。未接続時の遅延計測および 30 分 TTL のローカルキャッシュ保存に対応 |
 | **オフライン経路プレビュー** | VPN 起動前でもドメイン・IP・ポート・TCP/UDP から一致ルールと最終出口チェーンを確認可能 |
 | **GeoData 同梱** | SHA-256 検証済み `geoip.metadb` / `GeoIP.dat` / `GeoSite.dat` を APK に内蔵し、起動前の Android DNS 注入とローカルポート衝突回避を実施 |
 | **通知バー速度表示** | ステータスバー通知に上下通信速度と現在ノードを表示し、通知上から **ルール / グローバル / ダイレクト** 切替と切断が可能 |

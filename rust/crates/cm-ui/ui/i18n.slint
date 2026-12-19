@@ -323,14 +323,30 @@ export global I18n {
         lang == "en" ? "Ping" :
         lang == "ja" ? "Ping" :
         "Ping";
+    out property <string> delay-test-url-label:
+        lang == "en" ? "True URL Target" :
+        lang == "ja" ? "実接続テスト URL" :
+        "真连接测速网址";
+    out property <string> delay-url-preset-google:
+        lang == "en" ? "Google" :
+        lang == "ja" ? "Google" :
+        "Google";
+    out property <string> delay-url-preset-cloudflare:
+        lang == "en" ? "Cloudflare" :
+        lang == "ja" ? "Cloudflare" :
+        "Cloudflare";
+    out property <string> delay-url-preset-apple:
+        lang == "en" ? "Apple" :
+        lang == "ja" ? "Apple" :
+        "Apple";
     out property <string> delay-test-concurrency-label:
         lang == "en" ? "Concurrency" :
         lang == "ja" ? "同時計測数" :
         "测速并发数";
     out property <string> delay-test-hint:
-        lang == "en" ? "True URL probes through the proxy tunnel (default); TCPing checks TCP handshake; Ping uses ICMP echo." :
-        lang == "ja" ? "既定の実接続はプロキシ経由で計測。TCPing は TCP 接続、Ping は ICMP 応答を計測します。" :
-        "默认真连接经由代理内核实测；TCPing 测握手延迟；Ping 测 ICMP 往返（支持 UDP 节点）。";
+        lang == "en" ? "True URL (default) probes the configured URL through the core (Google by default); TCPing tests TCP handshake; Ping uses ICMP." :
+        lang == "ja" ? "実接続（既定）はコア経由で上記 URL への実遅延を計測（既定 Google、変更可）。TCPing は TCP 接続、Ping は ICMP を計測します。" :
+        "真连接（默认）通过内核访问上方网址测真实时延（默认 Google，可自定义）；TCPing 测握手；Ping 测 ICMP。";
     out property <string> appearance-title:
         lang == "en" ? "Appearance & Language" :
         lang == "ja" ? "外観と言語" :

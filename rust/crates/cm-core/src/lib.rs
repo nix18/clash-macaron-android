@@ -24,6 +24,7 @@ pub use per_app_presets::{
     is_china_domestic_app, is_recommended_proxy_app, select_china_bypass_packages,
     select_recommended_proxy_packages,
 };
+pub use probe::normalize_delay_test_url;
 pub use profile::{
     fetch_remote_subscription, import_local_yaml, parse_deep_link_url, FetchedSubscription,
     SubscriptionFetchParams, MAX_SUBSCRIPTION_BYTES,

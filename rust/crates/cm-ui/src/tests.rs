@@ -315,6 +315,58 @@ rules:
 
     // 4. Proxy search with bilingual alias ("香港" matches "🇭🇰 Hong Kong IEPL 01"!) & node selection
     find_by_label("tab-proxies").invoke_accessible_default_action();
+    // Collapse "Streaming" and verify its header Locate button (>= 44x44) auto-expands,
+    // activates highlight, and auto-clears via the 1200ms one-shot Timer.
+    win.invoke_toggle_group_expand("Streaming".into());
+    {
+        let rows_collapsed = win.get_proxy_rows();
+        let streaming = (0..rows_collapsed.row_count())
+            .filter_map(|i| rows_collapsed.row_data(i))
+            .find(|r| r.is_header && r.group_name.as_str() == "Streaming")
+            .expect("Streaming header present");
+        assert!(!streaming.group_expanded, "Streaming should be collapsed");
+    }
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    let locate_btn = find_by_label("btn-locate-group:Streaming");
+    assert!(
+        locate_btn.size().width >= 44.0 && locate_btn.size().height >= 44.0,
+        "locate button must be >= 44x44, got {:?}",
+        locate_btn.size()
+    );
+    locate_btn.invoke_accessible_default_action();
+    {
+        let rows_located = win.get_proxy_rows();
+        let streaming = (0..rows_located.row_count())
+            .filter_map(|i| rows_located.row_data(i))
+            .find(|r| r.is_header && r.group_name.as_str() == "Streaming")
+            .expect("Streaming header present after locate");
+        assert!(
+            streaming.group_expanded,
+            "locate button must auto-expand collapsed group"
+        );
+    }
+    assert!(win.get_locate_highlight_active());
+    assert_eq!(win.get_locate_highlight_group().as_str(), "Streaming");
+    assert_eq!(
+        win.get_locate_highlight_node().as_str(),
+        "🇯🇵 Tokyo Direct 02"
+    );
+    // First tick evaluates Timer.running binding; verify highlight stays active mid-duration,
+    // then auto-clears after 1200ms.
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(600));
+    assert!(
+        win.get_locate_highlight_active(),
+        "locate highlight should remain active before 1200ms"
+    );
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(650));
+    assert!(
+        !win.get_locate_highlight_active(),
+        "locate highlight must auto-clear after 1200ms timer"
+    );
+    assert_eq!(win.get_locate_highlight_group().as_str(), "");
+    assert_eq!(win.get_locate_highlight_node().as_str(), "");
+
     win.invoke_proxy_search_changed("香港".into());
     let filtered_rows = win.get_proxy_rows();
     let matched_nodes: Vec<_> = (0..filtered_rows.row_count())
@@ -360,9 +412,107 @@ rules:
     find_by_label("btn-per-app-allow").invoke_accessible_default_action();
     assert_eq!(win.get_per_app_mode(), 1);
 
-    // 6a. Latency Test method & concurrency segmented buttons update and persist AppConfig
+    // 6a. Latency Test method, True URL target, & concurrency controls update and persist AppConfig
     assert_eq!(win.get_delay_test_method(), 0);
+    assert_eq!(
+        win.get_delay_test_url().as_str(),
+        cm_types::DEFAULT_DELAY_TEST_URL
+    );
+    assert_eq!(
+        win.get_delay_test_url_text().as_str(),
+        cm_types::DEFAULT_DELAY_TEST_URL
+    );
     assert_eq!(win.get_delay_test_concurrency(), 8);
+
+    // Preset switching: Cloudflare -> Google
+    find_by_label("delay-url-preset-cloudflare").invoke_accessible_default_action();
+    assert_eq!(
+        win.get_delay_test_url().as_str(),
+        "https://cp.cloudflare.com/generate_204"
+    );
+    assert_eq!(
+        win.get_delay_test_url_text().as_str(),
+        "https://cp.cloudflare.com/generate_204"
+    );
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_total_ms(), 6_000);
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.delay_test_url
+            == "https://cp.cloudflare.com/generate_204"
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller.snapshot_clone().app_config.delay_test_url,
+        "https://cp.cloudflare.com/generate_204"
+    );
+
+    find_by_label("delay-url-preset-google").invoke_accessible_default_action();
+    assert_eq!(
+        win.get_delay_test_url().as_str(),
+        cm_types::DEFAULT_DELAY_TEST_URL
+    );
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.delay_test_url == cm_types::DEFAULT_DELAY_TEST_URL
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Custom valid URL: 1 Hz telemetry sync must NOT clobber user draft input before Apply
+    find_by_label("input-delay-test-url")
+        .set_accessible_value("  https://connectivitycheck.gstatic.com/generate_204  ");
+    ui.sync_from_snapshot();
+    assert_eq!(
+        win.get_delay_test_url_text().as_str(),
+        "  https://connectivitycheck.gstatic.com/generate_204  "
+    );
+    find_by_label("btn-apply-delay-test-url").invoke_accessible_default_action();
+    assert_eq!(
+        win.get_delay_test_url().as_str(),
+        "https://connectivitycheck.gstatic.com/generate_204"
+    );
+    assert_eq!(
+        win.get_delay_test_url_text().as_str(),
+        "https://connectivitycheck.gstatic.com/generate_204"
+    );
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_total_ms(), 6_000);
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.delay_test_url
+            == "https://connectivitycheck.gstatic.com/generate_204"
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller.snapshot_clone().app_config.delay_test_url,
+        "https://connectivitycheck.gstatic.com/generate_204"
+    );
+
+    // Invalid URL rejected with 12s Error notice without mutating AppConfig
+    find_by_label("input-delay-test-url").set_accessible_value("ftp://invalid.example/204");
+    find_by_label("btn-apply-delay-test-url").invoke_accessible_default_action();
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_tone(), 3);
+    assert_eq!(win.get_notice_total_ms(), 12_000);
+    assert_eq!(
+        win.get_delay_test_url().as_str(),
+        "https://connectivitycheck.gstatic.com/generate_204"
+    );
+    assert_eq!(
+        controller.snapshot_clone().app_config.delay_test_url,
+        "https://connectivitycheck.gstatic.com/generate_204"
+    );
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    assert!(!win.get_notice_visible());
 
     find_by_label("delay-method-tcping").invoke_accessible_default_action();
     assert_eq!(win.get_delay_test_method(), 1);
@@ -426,6 +576,10 @@ rules:
     let persisted_cfg =
         cm_core::dirs::load_or_init_app_config(&data_dir).expect("reload persisted config.yaml");
     assert_eq!(persisted_cfg.delay_test_method, DelayTestMethod::UrlTest);
+    assert_eq!(
+        persisted_cfg.delay_test_url,
+        "https://connectivitycheck.gstatic.com/generate_204"
+    );
     assert_eq!(persisted_cfg.delay_test_concurrency, 16);
 
     let mut apps = Vec::with_capacity(500);
@@ -667,4 +821,232 @@ fn persisted_language_in_config_yaml_is_preserved_across_launch_locale_inner() {
 
     fresh_ctrl.shutdown();
     let _ = fs::remove_dir_all(&fresh_dir);
+}
+
+#[test]
+fn locate_selected_proxy_expands_clears_filters_and_scrolls_pixel_exact() {
+    run_on_slint_test_thread(|| {
+        locate_selected_proxy_expands_clears_filters_and_scrolls_pixel_exact_inner();
+    });
+}
+
+fn locate_selected_proxy_expands_clears_filters_and_scrolls_pixel_exact_inner() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .expect("build tokio runtime");
+    let data_dir = temp_data_dir("locate_exact");
+    let controller = Arc::new(CoreController::new(data_dir.clone(), rt.handle().clone()));
+    let platform = Arc::new(MockPlatform::default());
+
+    let ui = MobileUiHandle::create(
+        Arc::clone(&controller),
+        Arc::clone(&platform) as Arc<dyn PlatformActions>,
+        false,
+        "zh-CN",
+    )
+    .expect("create MobileUiHandle");
+
+    let win = ui.window_weak().upgrade().expect("upgrade MainWindow");
+    win.window().set_size(slint::LogicalSize::new(390.0, 844.0));
+    win.show().expect("show headless window");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+
+    let mut yaml = String::from("proxies:\n");
+    for i in 0..2 {
+        yaml.push_str(&format!(
+            "  - name: \"Main {i:02}\"\n    type: ss\n    server: 10.0.0.{}\n    port: 443\n",
+            i + 1
+        ));
+    }
+    for i in 0..30 {
+        yaml.push_str(&format!(
+            "  - name: \"Node {i:02}\"\n    type: trojan\n    server: 10.0.1.{}\n    port: 443\n",
+            i + 1
+        ));
+    }
+    yaml.push_str("proxy-groups:\n  - name: \"Main\"\n    type: select\n    proxies:\n      - \"Main 00\"\n      - \"Main 01\"\n");
+    yaml.push_str("  - name: \"TargetGroup\"\n    type: select\n    proxies:\n");
+    for i in 0..30 {
+        yaml.push_str(&format!("      - \"Node {i:02}\"\n"));
+    }
+    yaml.push_str("rules:\n  - MATCH,Main\n");
+
+    controller.dispatch(CoreCommand::ImportProfileYaml {
+        name: "30-Node Locate Profile".to_string(),
+        yaml,
+    });
+    for _ in 0..60 {
+        if controller.snapshot_clone().groups.len() >= 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+    controller.dispatch(CoreCommand::SelectProxy {
+        group: "TargetGroup".to_string(),
+        node: "Node 22".to_string(),
+    });
+    for _ in 0..40 {
+        if controller
+            .snapshot_clone()
+            .groups
+            .iter()
+            .find(|g| g.name == "TargetGroup")
+            .is_some_and(|g| g.now == "Node 22")
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    ui.sync_from_snapshot();
+
+    let find_by_label = |label: &str| {
+        i_slint_backend_testing::ElementHandle::find_by_accessible_label(&win, label)
+            .next()
+            .unwrap_or_else(|| panic!("expected element with accessible label '{label}'"))
+    };
+
+    find_by_label("tab-proxies").invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+
+    // Exact expected scroll for TargetGroup -> Node 22 with viewport_h = 600.0:
+    // Row 0: Main header (64, y=0)
+    // Row 1..2: Main 00 (60, y=72), Main 01 (60, y=140)
+    // Row 3: TargetGroup header (64, y=208)
+    // Row 4..33: Node 00..29 (60 each, y = 280 + k * 68)
+    // Node 22: ty = 280 + 22 * 68 = 1776.0, center = 1806.0
+    // total_content_h = 280 + 29 * 68 + 60 + 16 = 2328.0
+    // max_scroll = 2328.0 - 600.0 = 1728.0
+    // desired_scroll_y = (1806.0 - 300.0).clamp(0.0, 1728.0) = 1506.0 -> viewport_y = -1506.0
+    const EXPECTED_VIEWPORT_Y_600: f32 = -1506.0;
+
+    // 1. Collapsed group auto-expands and scrolls pixel-exact
+    {
+        let rows = win.get_proxy_rows();
+        let target_hdr = (0..rows.row_count())
+            .filter_map(|i| rows.row_data(i))
+            .find(|r| r.is_header && r.group_name.as_str() == "TargetGroup")
+            .expect("TargetGroup header present");
+        assert!(
+            !target_hdr.group_expanded,
+            "second group should start collapsed"
+        );
+    }
+    let locate_btn = find_by_label("btn-locate-group:TargetGroup");
+    assert!(locate_btn.size().width >= 44.0 && locate_btn.size().height >= 44.0);
+    locate_btn.invoke_accessible_default_action();
+    assert!(
+        win.get_proxy_list_viewport_y() < 0.0,
+        "locating deep node via header button must scroll viewport-y negative, got {}",
+        win.get_proxy_list_viewport_y()
+    );
+    assert!(win.get_locate_highlight_active());
+    assert_eq!(win.get_locate_highlight_group().as_str(), "TargetGroup");
+    assert_eq!(win.get_locate_highlight_node().as_str(), "Node 22");
+
+    // Verify exact pixel formula for known viewport_h = 600.0
+    win.invoke_locate_selected_proxy("TargetGroup".into(), 600.0);
+    assert!(
+        (win.get_proxy_list_viewport_y() - EXPECTED_VIEWPORT_Y_600).abs() <= 0.5,
+        "expected viewport-y within 0.5px of {EXPECTED_VIEWPORT_Y_600}, got {}",
+        win.get_proxy_list_viewport_y()
+    );
+
+    // 2. Search filter excluding selected node is cleared and scrolled pixel-exact
+    win.set_proxy_search_query("Node 01".into());
+    win.invoke_proxy_search_changed("Node 01".into());
+    assert_eq!(
+        win.get_proxy_list_viewport_y(),
+        0.0,
+        "changing search must reset viewport-y to 0"
+    );
+    win.invoke_locate_selected_proxy("TargetGroup".into(), 600.0);
+    assert_eq!(
+        win.get_proxy_search_query().as_str(),
+        "",
+        "locate must clear search filter that excludes selected node"
+    );
+    assert!(
+        (win.get_proxy_list_viewport_y() - EXPECTED_VIEWPORT_Y_600).abs() <= 0.5,
+        "expected viewport-y within 0.5px of {EXPECTED_VIEWPORT_Y_600} after clearing search, got {}",
+        win.get_proxy_list_viewport_y()
+    );
+
+    // 3. Hide-offline hiding the selected node is cleared and scrolled pixel-exact
+    {
+        let snap_arc = controller.snapshot();
+        let mut snap = snap_arc.write();
+        let groups = Arc::make_mut(&mut snap.groups);
+        let tg = groups
+            .iter_mut()
+            .find(|g| g.name == "TargetGroup")
+            .expect("TargetGroup in snapshot");
+        let node22 = tg
+            .all
+            .iter_mut()
+            .find(|n| n.name == "Node 22")
+            .expect("Node 22 in TargetGroup");
+        node22.alive = false;
+        node22.delay_ms = Some(0);
+        snap.delay_update_seq = snap.delay_update_seq.saturating_add(1);
+    }
+    ui.sync_from_snapshot();
+    win.invoke_toggle_proxy_hide_offline();
+    assert!(win.get_proxy_hide_offline());
+    assert_eq!(
+        win.get_proxy_list_viewport_y(),
+        0.0,
+        "toggling hide-offline must reset viewport-y to 0"
+    );
+    {
+        let rows = win.get_proxy_rows();
+        let has_node22 = (0..rows.row_count())
+            .filter_map(|i| rows.row_data(i))
+            .any(|r| !r.is_header && r.node_name.as_str() == "Node 22");
+        assert!(
+            !has_node22,
+            "offline Node 22 should be hidden when hide-offline is active"
+        );
+    }
+    win.invoke_locate_selected_proxy("TargetGroup".into(), 600.0);
+    assert!(
+        !win.get_proxy_hide_offline(),
+        "locate must disable hide-offline when selected node is offline"
+    );
+    assert!(
+        (win.get_proxy_list_viewport_y() - EXPECTED_VIEWPORT_Y_600).abs() <= 0.5,
+        "expected viewport-y within 0.5px of {EXPECTED_VIEWPORT_Y_600} after clearing hide-offline, got {}",
+        win.get_proxy_list_viewport_y()
+    );
+
+    // 4. Rapid consecutive Locate restarts the 1200ms highlight timer cleanly (no premature clear)
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(50));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(900));
+    assert!(
+        win.get_locate_highlight_active(),
+        "highlight must still be active at t=950ms before re-trigger"
+    );
+    win.invoke_locate_selected_proxy("Main".into(), 600.0);
+    assert!(win.get_locate_highlight_active());
+    assert_eq!(win.get_locate_highlight_group().as_str(), "Main");
+    // 600ms after re-trigger (1550ms after first trigger) -> must still be highlighted
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(600));
+    assert!(
+        win.get_locate_highlight_active(),
+        "re-triggered highlight must not expire on the stale first timer deadline"
+    );
+    // 700ms more (1300ms after re-trigger) -> must auto-clear back to 0 Hz idle
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(700));
+    assert!(!win.get_locate_highlight_active());
+    assert_eq!(win.get_locate_highlight_group().as_str(), "");
+    assert_eq!(win.get_locate_highlight_node().as_str(), "");
+
+    // Missing group shows 6s Info notice
+    win.invoke_locate_selected_proxy("NonExistentGroup".into(), 600.0);
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_tone(), 0);
+    assert_eq!(win.get_notice_total_ms(), 6_000);
+
+    controller.shutdown();
+    let _ = fs::remove_dir_all(&data_dir);
 }

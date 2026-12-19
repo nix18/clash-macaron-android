@@ -12,6 +12,34 @@ static ICMP_TOKEN: AtomicU32 = AtomicU32::new(1);
 #[cfg(unix)]
 const ICMP_MAGIC: [u8; 4] = *b"CMPG";
 
+/// Validates and normalizes a user-supplied True URL latency test target.
+/// Trims surrounding whitespace and requires an `http://` or `https://` URL with a non-empty host
+/// and no internal whitespace or control characters.
+pub fn normalize_delay_test_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("Delay test URL cannot be empty");
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("Delay test URL cannot contain whitespace or control characters");
+    }
+    let Some((_, after_scheme)) = trimmed.split_once("://") else {
+        return Err("Delay test URL must use http:// or https://");
+    };
+    if after_scheme.is_empty() || after_scheme.starts_with(['/', '\\']) {
+        return Err("Delay test URL must include a valid host");
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "Invalid delay test URL")?;
+    match parsed.scheme() {
+        "http" | "https" => {}
+        _ => return Err("Delay test URL must use http:// or https://"),
+    }
+    if parsed.host_str().is_none_or(str::is_empty) {
+        return Err("Delay test URL must include a valid host");
+    }
+    Ok(trimmed.to_string())
+}
+
 /// Parses `"host:port"` or `"[ipv6]:port"` into `(host, port)`, rejecting empty hosts or port `0`.
 pub fn parse_host_port(raw: &str) -> Option<(String, u16)> {
     let trimmed = raw.trim();
@@ -491,6 +519,37 @@ pub async fn probe_icmp_delay_ms(host: &str, timeout_ms: u32, prefer_ipv6: bool)
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    #[test]
+    fn normalize_delay_test_url_validates_schemes_hosts_and_whitespace() {
+        assert_eq!(
+            normalize_delay_test_url("https://www.gstatic.com/generate_204"),
+            Ok("https://www.gstatic.com/generate_204".to_string())
+        );
+        assert_eq!(
+            normalize_delay_test_url("  https://cp.cloudflare.com/generate_204  "),
+            Ok("https://cp.cloudflare.com/generate_204".to_string())
+        );
+        assert_eq!(
+            normalize_delay_test_url("http://captive.apple.com/hotspot-detect.html"),
+            Ok("http://captive.apple.com/hotspot-detect.html".to_string())
+        );
+        assert_eq!(
+            normalize_delay_test_url("https://example.com:8443/ping?check=1"),
+            Ok("https://example.com:8443/ping?check=1".to_string())
+        );
+
+        assert!(normalize_delay_test_url("").is_err());
+        assert!(normalize_delay_test_url("   \t\n  ").is_err());
+        assert!(normalize_delay_test_url("https://example.com/has space").is_err());
+        assert!(normalize_delay_test_url("https://example.com/\t204").is_err());
+        assert!(normalize_delay_test_url("https://example.com/\n204").is_err());
+        assert!(normalize_delay_test_url("ftp://example.com/generate_204").is_err());
+        assert!(normalize_delay_test_url("javascript:alert(1)").is_err());
+        assert!(normalize_delay_test_url("https://").is_err());
+        assert!(normalize_delay_test_url("http:///generate_204").is_err());
+        assert!(normalize_delay_test_url("www.gstatic.com/generate_204").is_err());
+    }
 
     #[test]
     fn parse_host_port_handles_ipv4_domain_and_ipv6() {

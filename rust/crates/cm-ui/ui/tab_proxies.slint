@@ -4,18 +4,23 @@ import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
 import { ProxyRowItem } from "models.slint";
 import { MacaronBadge, MacaronChip, MacaronLineEdit } from "components.slint";
-import { IconChevron, IconBolt } from "icons.slint";
+import { IconChevron, IconBolt, IconLocate } from "icons.slint";
 
 export component TabProxies inherits Rectangle {
     in-out property <string> search-query: "";
     in property <int> sort-mode: 0; // 0=Default, 1=Delay, 2=Name
     in property <bool> hide-offline: false;
     in property <[ProxyRowItem]> rows: [];
+    in-out property <length> list-viewport-y: 0px;
+    in property <bool> locate-highlight-active: false;
+    in property <string> locate-highlight-group: "";
+    in property <string> locate-highlight-node: "";
 
     callback search-changed(string);
     callback cycle-sort();
     callback toggle-hide-offline();
     callback toggle-group-expand(string);
+    callback locate-selected-proxy(string, float);
     callback test-group-delay(string);
     callback select-proxy(string, string);
     callback test-node-delay(string, string);
@@ -67,11 +72,12 @@ export component TabProxies inherits Rectangle {
         }
 
         // Scrollable Policy Group Accordions & Proxy Node Cards
-        Flickable {
+        proxy-list-flick := Flickable {
             vertical-stretch: 1;
             min-height: 0px;
             content-width: self.width;
             content-height: list-col.preferred-height;
+            content-y <=> root.list-viewport-y;
 
             list-col := VerticalLayout {
                 width: parent.width;
@@ -98,15 +104,24 @@ export component TabProxies inherits Rectangle {
                 }
 
                 for row in root.rows : Rectangle {
-                    min-height: 58px;
+                    property <bool> is-locate-highlighted: !row.is-header
+                        && root.locate-highlight-active
+                        && row.group-name == root.locate-highlight-group
+                        && row.node-name == root.locate-highlight-node;
+
+                    height: row.is-header ? 64px : 60px;
                     border-radius: row.is-header ? Theme.radius-card : 14px;
-                    border-width: 1px;
+                    border-width: is-locate-highlighted ? 2px : 1px;
                     background: row.is-header
                         ? Theme.bg-bar
-                        : (row.is-selected ? Theme.bg-card-selected : Theme.bg-card);
+                        : (is-locate-highlighted
+                            ? Theme.mint-bg
+                            : (row.is-selected ? Theme.bg-card-selected : Theme.bg-card));
                     border-color: row.is-header
                         ? Theme.border
-                        : (row.is-selected ? Theme.mint-border : Theme.border-subtle);
+                        : (is-locate-highlighted
+                            ? Theme.mint-fg
+                            : (row.is-selected ? Theme.mint-border : Theme.border-subtle));
                     clip: true;
 
                     // 3px Mint left active indicator on selected proxy card
@@ -118,20 +133,21 @@ export component TabProxies inherits Rectangle {
                         background: Theme.mint-fg;
                     }
 
-                    // Group Accordion Header Row
+                    // Group Accordion Header Row (64px outer = 48px inner + 8px top/bottom padding)
                     if (row.is-header) : HorizontalLayout {
                         padding-left: 12px;
                         padding-right: 10px;
                         padding-top: 8px;
                         padding-bottom: 8px;
-                        spacing: 8px;
+                        spacing: 6px;
                         alignment: stretch;
 
                         Rectangle {
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            min-height: Theme.tap-min;
+                            height: 48px;
                             background: transparent;
+                            clip: true;
 
                             accessible-role: button;
                             accessible-label: "group-header:" + row.group-name;
@@ -168,6 +184,7 @@ export component TabProxies inherits Rectangle {
                                         alignment: start;
 
                                         Text {
+                                            horizontal-stretch: 1;
                                             min-width: 0px;
                                             text: row.group-name;
                                             font-size: 14px;
@@ -178,6 +195,7 @@ export component TabProxies inherits Rectangle {
                                         }
 
                                         MacaronBadge {
+                                            max-width: 72px;
                                             text: row.group-type;
                                             hue: 4;
                                         }
@@ -199,54 +217,93 @@ export component TabProxies inherits Rectangle {
                             }
                         }
 
-                        // Fixed-width 1-tap Test Group button (shows streaming progress tested/total)
-                        Rectangle {
-                            width: 82px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            background: row.group-testing ? Theme.peach-bg : Theme.sky-bg;
-                            border-width: 1px;
-                            border-color: row.group-testing ? Theme.peach-border : Theme.sky-border;
-                            clip: true;
+                        // 44x44px Locate Currently Selected Node button (Mint tonal)
+                        VerticalLayout {
+                            alignment: center;
 
-                            accessible-role: button;
-                            accessible-label: "btn-test-group:" + row.group-name;
-                            accessible-action-default => { root.test-group-delay(row.group-name); }
+                            Rectangle {
+                                width: Theme.tap-min;
+                                height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                background: Theme.mint-bg;
+                                border-width: 1px;
+                                border-color: Theme.mint-border;
+                                opacity: row.group-now == "" ? 0.45 : (locate-ta.pressed ? 0.78 : 1.0);
+                                clip: true;
 
-                            TouchArea {
-                                clicked => { root.test-group-delay(row.group-name); }
-                            }
+                                accessible-role: button;
+                                accessible-label: "btn-locate-group:" + row.group-name;
+                                accessible-action-default => {
+                                    root.locate-selected-proxy(row.group-name, proxy-list-flick.height / 1px);
+                                }
 
-                            HorizontalLayout {
-                                padding-left: 8px;
-                                padding-right: 8px;
-                                spacing: 4px;
-                                alignment: center;
-
-                                VerticalLayout {
-                                    alignment: center;
-                                    IconBolt {
-                                        size: 14px;
-                                        color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
+                                locate-ta := TouchArea {
+                                    clicked => {
+                                        root.locate-selected-proxy(row.group-name, proxy-list-flick.height / 1px);
                                     }
                                 }
 
-                                Text {
-                                    min-width: 0px;
-                                    text: row.group-testing && row.group-progress-text != ""
-                                        ? row.group-progress-text
-                                        : I18n.test-group;
-                                    font-size: 12px;
-                                    font-weight: 600;
-                                    color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                                IconLocate {
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    size: 18px;
+                                    color: Theme.mint-fg;
+                                }
+                            }
+                        }
+
+                        // Fixed-width 1-tap Test Group button (shows streaming progress tested/total)
+                        VerticalLayout {
+                            alignment: center;
+
+                            Rectangle {
+                                width: 82px;
+                                height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                background: row.group-testing ? Theme.peach-bg : Theme.sky-bg;
+                                border-width: 1px;
+                                border-color: row.group-testing ? Theme.peach-border : Theme.sky-border;
+                                clip: true;
+
+                                accessible-role: button;
+                                accessible-label: "btn-test-group:" + row.group-name;
+                                accessible-action-default => { root.test-group-delay(row.group-name); }
+
+                                TouchArea {
+                                    clicked => { root.test-group-delay(row.group-name); }
+                                }
+
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    spacing: 4px;
+                                    alignment: center;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        IconBolt {
+                                            size: 14px;
+                                            color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
+                                        }
+                                    }
+
+                                    Text {
+                                        min-width: 0px;
+                                        text: row.group-testing && row.group-progress-text != ""
+                                            ? row.group-progress-text
+                                            : I18n.test-group;
+                                        font-size: 12px;
+                                        font-weight: 600;
+                                        color: row.group-testing ? Theme.peach-fg : Theme.sky-fg;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
                                 }
                             }
                         }
                     }
 
-                    // Expanded Proxy Node Card (>= 58px height)
+                    // Expanded Proxy Node Card (60px outer = 44px inner + 8px top/bottom padding)
                     if (!row.is-header) : HorizontalLayout {
                         padding-left: 14px;
                         padding-right: 10px;
@@ -258,7 +315,7 @@ export component TabProxies inherits Rectangle {
                         Rectangle {
                             horizontal-stretch: 1;
                             min-width: 0px;
-                            min-height: Theme.tap-min;
+                            height: Theme.tap-min;
                             background: transparent;
 
                             accessible-role: button;
@@ -351,7 +408,7 @@ export component TabProxies inherits Rectangle {
                         // Uniform fixed-width color-coded Delay Pill (tappable for single-node test)
                         Rectangle {
                             width: 72px;
-                            min-height: Theme.tap-min;
+                            height: Theme.tap-min;
                             background: transparent;
 
                             accessible-role: button;

@@ -49,11 +49,11 @@
 | 模块 | 说明 |
 | --- | --- |
 | **原生 Rust UI** | 使用 Slint 1.19（`android-activity` + Skia OpenGL ES）渲染，无 WebView，不依赖 Compose |
-| **内置中日英字体** | 内置按 UI 字符集裁剪的 `MacaronSansCJK.ttf`（基于 Noto Sans SC），CI 校验 100% 字形覆盖，避免部分机型缺字乱码 |
+| **字体与系统回退** | 内置按 UI 字符集裁剪的 `MacaronSansCJK.ttf`（CI 校验 100% 覆盖），并自动注册 Android 系统 `font_fallback.xml` / `fonts.xml` 中日韩与多语种回退字体，保证第三方应用名与节点名完整显示 |
 | **地区代码转换** | 将节点名称中的 Unicode 国旗序列（如 `🇭🇰`、`🇯🇵`、`🇺🇸`）转换为 `[HK]` / `[JP]` / `[US]` 文本标签 |
 | **双进程隔离与低内存** | 主 UI 进程与 `:vpn` 内核进程分离，后台自动清理非活跃模型并归还空闲堆；`:vpn` 运行 Go `c-shared` `libclash.so`（Mihomo v1.19.35 + `sing-tun` gVisor，MTU `1500`，`GOMEMLIMIT=36 MiB`，`GOGC=20`） |
 | **私有 UDS IPC** | 通过 `noBackupFilesDir/ipc/mihomo.sock`（目录 `0700`、socket `0600`）进行进程间通信，校验每会话随机生成的 256-bit Bearer Token，不开放本地 TCP `:9090` |
-| **三模式并发测速** | 支持 **真连接（默认）**、**TCPing**、**Ping（非特权 ICMP）** 三种测速方式及 `4 / 8 / 16 / 32` 并发度设置；未连接 VPN 时也可测速，延迟与所选节点本地缓存持久化（30 分钟 TTL） |
+| **节点管理与并发测速** | 支持 **真连接（默认，经内核访问网页测真实时延，默认 Google `generate_204`，支持自定义 URL 与 Cloudflare / Apple 预设）**、**TCPing**、**Ping（非特权 ICMP）** 三种方式及 `4 / 8 / 16 / 32` 并发度设置；每个策略组提供一键定位当前所选节点按钮；未连接 VPN 时也可测速，延迟与所选节点本地持久化（30 分钟 TTL） |
 | **离线路由推演** | 无需启动 VPN 即可输入 `域名/IP + 端口 + TCP/UDP`，查看命中的分流规则与完整策略组跳转链 |
 | **内置 GeoData** | APK 内置经 SHA-256 校验的 `geoip.metadb`、`GeoIP.dat` 与 `GeoSite.dat`，启动前注入系统上游 DNS 并自动规避本地端口冲突 |
 | **通知栏实速与快捷切换** | 状态栏常驻通知显示实时上下行速率与当前节点，支持直接切换 **规则 / 全局 / 直连** 与断开连接 |

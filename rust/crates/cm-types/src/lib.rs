@@ -4,7 +4,7 @@ pub mod snapshot;
 
 pub use config::{
     AppConfig, AppLanguage, AppTheme, ControledMihomoConfig, DelayTestMethod, OutboundMode,
-    PerAppProxyMode, ProfileConfig, ProfileItem, SubscriptionUserInfo,
+    PerAppProxyMode, ProfileConfig, ProfileItem, SubscriptionUserInfo, DEFAULT_DELAY_TEST_URL,
 };
 pub use palette::{wcag_contrast_ratio, MacaronAccent, MacaronColor, MacaronPalette};
 pub use snapshot::{
@@ -149,7 +149,16 @@ customNested:
         assert!(cfg.auto_connect_on_boot);
         assert_eq!(cfg.mixed_port, 7899);
         assert!(cfg.allow_lan);
-        assert_eq!(cfg.delay_test_url, "https://www.gstatic.com/generate_204");
+        assert_eq!(cfg.delay_test_url, DEFAULT_DELAY_TEST_URL);
+
+        let trimmed_cfg: AppConfig = serde_yaml_ng::from_str(
+            "delayTestUrl: \"  https://cp.cloudflare.com/generate_204  \"\n",
+        )
+        .expect("deserialize trimmed delayTestUrl");
+        assert_eq!(
+            trimmed_cfg.delay_test_url,
+            "https://cp.cloudflare.com/generate_204"
+        );
         assert_eq!(cfg.delay_timeout_ms, 5000);
         assert_eq!(
             cfg.extra.get("desktopOnlyFlag"),

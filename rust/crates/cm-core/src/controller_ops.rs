@@ -738,7 +738,13 @@ pub(crate) async fn handle_close_all_connections(shared: &SharedState) {
     }
 }
 
-pub(crate) async fn handle_update_app_config(shared: &SharedState, cfg: AppConfig) {
+pub(crate) async fn handle_update_app_config(shared: &SharedState, mut cfg: AppConfig) {
+    let trimmed_url = cfg.delay_test_url.trim();
+    if trimmed_url.is_empty() {
+        cfg.delay_test_url = cm_types::DEFAULT_DELAY_TEST_URL.to_string();
+    } else if trimmed_url.len() != cfg.delay_test_url.len() {
+        cfg.delay_test_url = trimmed_url.to_string();
+    }
     if let Err(err) = dirs::save_app_config(&shared.data_dir, &cfg) {
         shared.post_notice(NoticeTone::Error, format!("Save settings failed: {err}"), 4);
         return;

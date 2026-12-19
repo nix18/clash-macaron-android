@@ -49,11 +49,11 @@ Supports Light and Dark themes (system-following or manual) and Simplified Chine
 | Area | Details |
 | --- | --- |
 | **Native Rust UI** | Built on Slint 1.19 (`android-activity` + Skia OpenGL ES), without WebView or Jetpack Compose |
-| **Bundled CJK Font** | Ships a subsetted `MacaronSansCJK.ttf` (from Noto Sans SC) checked in CI for 100% UI glyph coverage to avoid missing-glyph boxes across OEMs |
+| **CJK Font & System Fallback** | Ships a subsetted `MacaronSansCJK.ttf` (CI-verified 100% UI glyph coverage) and registers Android system `font_fallback.xml` / `fonts.xml` CJK and multi-script fallbacks so third-party app names and node names render without missing glyphs |
 | **Region Code Tags** | Converts Unicode flag sequences (`🇭🇰`, `🇯🇵`, `🇺🇸`) in node names into `[HK]` / `[JP]` / `[US]` text badges |
 | **Dual-Process Isolation** | Separates the reclaimable UI process from `:vpn`, which runs Go `c-shared` `libclash.so` (Mihomo v1.19.35 + `sing-tun` gVisor, MTU `1500`, `GOMEMLIMIT=36 MiB`, `GOGC=20`, `75% RLIMIT_NOFILE` guard) |
 | **Private UDS IPC** | Communicates over `noBackupFilesDir/ipc/mihomo.sock` (`0700` dir, `0600` socket) authenticated with a per-session 256-bit CSPRNG Bearer token; TCP `:9090` is never opened |
-| **Configurable Latency Tests** | Supports **True URL (default)**, **TCPing**, and **Ping** (unprivileged async `SOCK_DGRAM` ICMP/ICMPv6) with configurable concurrency (`4 / 8 / 16 / 32`), offline probing, and persisted delay/selection cache (30-min TTL) |
+| **Proxy Controls & Latency Tests** | Supports **True URL (default — measures real web latency through Mihomo, defaults to Google `generate_204` with custom URL input and Cloudflare / Apple presets)**, **TCPing**, and **Ping** (unprivileged async `SOCK_DGRAM` ICMP/ICMPv6) with `4 / 8 / 16 / 32` concurrency; each proxy group header includes a one-tap Locate Current Node button; supports offline probing and persisted delay/selection cache (30-min TTL) |
 | **Offline Route Preview** | Test any domain/IP + port + TCP/UDP against active rules before starting the VPN to inspect matched rules and proxy-group chains |
 | **Bundled GeoData** | Packages SHA-256 verified `geoip.metadb`, `GeoIP.dat`, and `GeoSite.dat` inside APK assets, seeds system upstream DNS before core startup, and handles local mixed-port conflicts automatically |
 | **Live-Speed Notification** | Persistent notification displays real-time up/down speed and provides quick **Rule / Global / Direct** mode switches and Disconnect |

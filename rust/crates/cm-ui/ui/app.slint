@@ -49,7 +49,7 @@ export component MainWindow inherits Window {
     in-out property <string> vpn-error-text: "";
     in-out property <string> uptime-text: "00:00:00";
     in-out property <string> active-profile-name: "";
-    in-out property <string> app-version: "0.1.7";
+    in-out property <string> app-version: "0.1.8";
     in-out property <string> core-version: "";
     in-out property <int> outbound-mode: 0;
     in-out property <string> down-speed-text: "0 B/s";
@@ -68,6 +68,10 @@ export component MainWindow inherits Window {
     in-out property <bool> proxy-hide-offline: false;
     in-out property <int> total-group-count: 0;
     in-out property <[ProxyRowItem]> proxy-rows: [];
+    in-out property <length> proxy-list-viewport-y: 0px;
+    in-out property <bool> locate-highlight-active: false;
+    in-out property <string> locate-highlight-group: "";
+    in-out property <string> locate-highlight-node: "";
 
     // Profiles & Rules State
     in-out property <string> import-url-text: "";
@@ -101,6 +105,8 @@ export component MainWindow inherits Window {
     in-out property <bool> allow-lan: false;
     in-out property <string> mixed-port-text: "7890";
     in-out property <int> delay-test-method: 0;
+    in-out property <string> delay-test-url: "https://www.gstatic.com/generate_204";
+    in-out property <string> delay-test-url-text: "https://www.gstatic.com/generate_204";
     in-out property <int> delay-test-concurrency: 8;
     in-out property <int> theme-mode: 0;
     in-out property <bool> auto-check-update: true;
@@ -127,6 +133,7 @@ export component MainWindow inherits Window {
     callback cycle-proxy-sort();
     callback toggle-proxy-hide-offline();
     callback toggle-group-expand(string);
+    callback locate-selected-proxy(string, float);
     callback test-group-delay(string);
     callback select-proxy(string, string);
     callback test-node-delay(string, string);
@@ -156,6 +163,7 @@ export component MainWindow inherits Window {
     callback set-allow-lan(bool);
     callback set-mixed-port(string);
     callback set-delay-test-method(int);
+    callback set-delay-test-url(string);
     callback set-delay-test-concurrency(int);
     callback set-theme-mode(int);
     callback set-language(string);
@@ -244,6 +252,24 @@ export component MainWindow inherits Window {
                 root.dismiss-notice();
             }
         }
+    }
+
+    // One-shot locate node highlight timer — strictly 0 Hz when locate-highlight-active == false
+    locate-highlight-timer := Timer {
+        interval: 1200ms;
+        running: root.locate-highlight-active;
+        triggered => {
+            root.locate-highlight-active = false;
+            root.locate-highlight-group = "";
+            root.locate-highlight-node = "";
+        }
+    }
+
+    public function trigger-locate-highlight(group: string, node: string) {
+        root.locate-highlight-group = group;
+        root.locate-highlight-node = node;
+        root.locate-highlight-active = true;
+        locate-highlight-timer.restart();
     }
 
     // Root FocusScope captures Android Key.Back globally
@@ -460,10 +486,15 @@ export component MainWindow inherits Window {
                     sort-mode: root.proxy-sort-mode;
                     hide-offline: root.proxy-hide-offline;
                     rows: root.proxy-rows;
+                    list-viewport-y <=> root.proxy-list-viewport-y;
+                    locate-highlight-active: root.locate-highlight-active;
+                    locate-highlight-group: root.locate-highlight-group;
+                    locate-highlight-node: root.locate-highlight-node;
                     search-changed(q) => { root.proxy-search-changed(q); }
                     cycle-sort => { root.cycle-proxy-sort(); }
                     toggle-hide-offline => { root.toggle-proxy-hide-offline(); }
                     toggle-group-expand(g) => { root.toggle-group-expand(g); }
+                    locate-selected-proxy(g, h) => { root.locate-selected-proxy(g, h); }
                     test-group-delay(g) => { root.test-group-delay(g); }
                     select-proxy(g, n) => { root.select-proxy(g, n); }
                     test-node-delay(g, n) => { root.test-node-delay(g, n); }
@@ -515,6 +546,8 @@ export component MainWindow inherits Window {
                     allow-lan: root.allow-lan;
                     mixed-port-text <=> root.mixed-port-text;
                     delay-test-method: root.delay-test-method;
+                    delay-test-url: root.delay-test-url;
+                    delay-test-url-text <=> root.delay-test-url-text;
                     delay-test-concurrency: root.delay-test-concurrency;
                     theme-mode: root.theme-mode;
                     language-code: I18n.lang;
@@ -543,6 +576,7 @@ export component MainWindow inherits Window {
                     set-allow-lan(v) => { root.set-allow-lan(v); }
                     set-mixed-port(v) => { root.set-mixed-port(v); }
                     set-delay-test-method(m) => { root.set-delay-test-method(m); }
+                    set-delay-test-url(u) => { root.set-delay-test-url(u); }
                     set-delay-test-concurrency(c) => { root.set-delay-test-concurrency(c); }
                     set-theme-mode(m) => { root.set-theme-mode(m); }
                     set-language(l) => { root.set-language(l); }

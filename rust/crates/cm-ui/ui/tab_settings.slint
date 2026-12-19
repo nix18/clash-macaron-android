@@ -19,6 +19,8 @@ export component TabSettings inherits Rectangle {
     in-out property <string> mixed-port-text: "7890";
 
     in-out property <int> delay-test-method: 0; // 0=UrlTest, 1=Tcping, 2=Ping
+    in property <string> delay-test-url: "https://www.gstatic.com/generate_204";
+    in-out property <string> delay-test-url-text: "https://www.gstatic.com/generate_204";
     in-out property <int> delay-test-concurrency: 8; // 4, 8, 16, 32
 
     in property <int> theme-mode: 0; // 0=System, 1=Light, 2=Dark
@@ -27,7 +29,7 @@ export component TabSettings inherits Rectangle {
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
-    in property <string> app-version: "0.1.7";
+    in property <string> app-version: "0.1.8";
     in property <string> core-version: "";
     in property <bool> auto-check-update: true;
     in property <int> update-status: 0; // 0=Idle,1=Checking,2=Available,3=UpToDate,4=Downloading,5=ReadyToInstall,6=Error
@@ -47,6 +49,7 @@ export component TabSettings inherits Rectangle {
     callback set-allow-lan(bool);
     callback set-mixed-port(string);
     callback set-delay-test-method(int);
+    callback set-delay-test-url(string);
     callback set-delay-test-concurrency(int);
     callback set-theme-mode(int);
     callback set-language(string);
@@ -292,6 +295,117 @@ export component TabSettings inherits Rectangle {
                                 horizontal-alignment: center;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+                        }
+                    }
+
+                    if (root.delay-test-method == 0) : VerticalLayout {
+                        spacing: 8px;
+
+                        Text {
+                            text: I18n.delay-test-url-label;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+
+                            MacaronLineEdit {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text <=> root.delay-test-url-text;
+                                placeholder-text: "https://www.gstatic.com/generate_204";
+                                show-clear: true;
+                                acc-label: "input-delay-test-url";
+                                accepted(v) => { root.set-delay-test-url(v); }
+                            }
+
+                            MacaronButton {
+                                text: I18n.btn-apply;
+                                style: 2;
+                                acc-label: "btn-apply-delay-test-url";
+                                clicked => { root.set-delay-test-url(root.delay-test-url-text); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-url-preset-google";
+                                accessible-action-default => { root.set-delay-test-url("https://www.gstatic.com/generate_204"); }
+                                TouchArea { clicked => { root.set-delay-test-url("https://www.gstatic.com/generate_204"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.delay-url-preset-google;
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-url == "https://www.gstatic.com/generate_204" ? 700 : 500;
+                                    color: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-url-preset-cloudflare";
+                                accessible-action-default => { root.set-delay-test-url("https://cp.cloudflare.com/generate_204"); }
+                                TouchArea { clicked => { root.set-delay-test-url("https://cp.cloudflare.com/generate_204"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.delay-url-preset-cloudflare;
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? 700 : 500;
+                                    color: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-url-preset-apple";
+                                accessible-action-default => { root.set-delay-test-url("http://captive.apple.com/hotspot-detect.html"); }
+                                TouchArea { clicked => { root.set-delay-test-url("http://captive.apple.com/hotspot-detect.html"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.delay-url-preset-apple;
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? 700 : 500;
+                                    color: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
                             }
                         }
                     }

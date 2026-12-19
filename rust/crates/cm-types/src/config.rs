@@ -296,12 +296,15 @@ const fn default_true() -> bool {
     true
 }
 
+/// Default True URL latency probe target (Google lightweight HTTP 204 endpoint).
+pub const DEFAULT_DELAY_TEST_URL: &str = "https://www.gstatic.com/generate_204";
+
 const fn default_mixed_port() -> u16 {
     7890
 }
 
 fn default_delay_test_url() -> String {
-    "https://www.gstatic.com/generate_204".to_string()
+    DEFAULT_DELAY_TEST_URL.to_string()
 }
 
 const fn default_delay_timeout_ms() -> u32 {
@@ -336,7 +339,8 @@ fn deserialize_delay_test_url<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(deserializer)?
-        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(default_delay_test_url))
 }
 
