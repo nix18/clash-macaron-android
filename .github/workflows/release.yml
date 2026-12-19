@@ -59,6 +59,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Resolve release tag & Android version metadata
         id: meta
@@ -308,6 +310,58 @@ jobs:
           path: release-dist/
           retention-days: 30
 
+      - name: Generate release notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+        run: |
+          python3 - <<'PY'
+          import os, subprocess
+          from datetime import datetime, timezone
+          tag = os.environ["TAG"]
+          code = os.environ["VERSION_CODE"]
+          date = subprocess.run(
+              ["git", "log", "-1", "--format=%cs", tag],
+              capture_output=True, text=True
+          ).stdout.strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+          tag_body = subprocess.check_output(
+              ["git", "tag", "-l", "--format=%(contents:body)", tag], text=True
+          ).strip()
+          if not tag_body:
+              prev = subprocess.run(
+                  ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
+                  capture_output=True, text=True
+              ).stdout.strip()
+              rng = f"{prev}..{tag}" if prev else tag
+              log = subprocess.check_output(
+                  ["git", "log", "--no-merges", "--format=- %s", rng], text=True
+              ).strip()
+              tag_body = log or "- 常规构建与修复"
+          notes = "\n".join([
+              f"## Clash Macaron Android {tag}",
+              "",
+              f"发布日期：`{date}` · `versionCode`：`{code}`",
+              "",
+              "### 更新内容",
+              "",
+              tag_body,
+              "",
+              "### 下载与校验",
+              "",
+              f"- `clash-macaron-android-{tag}-arm64-v8a.apk`：主流 64 位 ARM Android 设备",
+              f"- `clash-macaron-android-{tag}-x86_64.apk`：x86_64 模拟器、Chromebook 与 x86 平板",
+              "- `SHA256SUMS.txt`：SHA-256 校验文件",
+              "",
+              "### 验证",
+              "",
+              "- 主机 Rust / Go 单测、字体覆盖校验、16KB ELF 页对齐校验及 API 34 x86_64 KVM 模拟器端到端走查均通过。",
+              "",
+          ])
+          with open("/tmp/RELEASE_NOTES.md", "w", encoding="utf-8") as f:
+              f.write(notes)
+          PY
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -316,24 +370,8 @@ jobs:
           name: "Clash Macaron Android ${{ steps.meta.outputs.tag }}"
           draft: false
           prerelease: ${{ contains(steps.meta.outputs.tag, '-') }}
+          body_path: /tmp/RELEASE_NOTES.md
           files: |
             release-dist/clash-macaron-android-${{ steps.meta.outputs.tag }}-arm64-v8a.apk
             release-dist/clash-macaron-android-${{ steps.meta.outputs.tag }}-x86_64.apk
             release-dist/SHA256SUMS.txt
-          body: |
-            ## Clash Macaron Android ${{ steps.meta.outputs.tag }}
-
-            ### 中文说明
-            - **纯 Rust 软马卡龙移动端 UI**：基于 Slint 1.19（`android-activity` + Skia OpenGL ES 硬件渲染）与内嵌 SIL-OFL `MacaronSansCJK.ttf` 字体，支持燕麦奶霜浅色与午夜可可深色主题，自动将国旗序列转换为 `[HK]`/`[JP]`/`[US]` 徽章。
-            - **独立 `:vpn` 双进程隔离**：内嵌 Mihomo v1.19.35 + `sing-tun`（`libclash.so`），通过 Go UDS 鉴权网关（`0700` 私有目录 + 服务前 `0600` 权限 + 恒定时间比对 256-bit Bearer Token）通信，零 TCP `:9090` 暴露。
-            - **全链路发布前验收**：本版本所有发布包均通过 Rust/Slint 与 Go UDS 鉴权单元测试、100% 字体字形覆盖检验、Android 15+ **16KB ELF 页对齐**校验（`llvm-readelf`）及 **Android API 34 x86_64 KVM 真机模拟端到端走查**（真实触控 + 深度链接订阅 + `:vpn` 代理回环 + 内存与零崩溃 Logcat 门禁）。
-
-            ### English Notes
-            - **Pure-Rust Soft Macaron Mobile UI**: Powered by Slint 1.19 (`android-activity` + Skia OpenGL ES hardware renderer) with bundled SIL-OFL `MacaronSansCJK.ttf`, Vanilla Oat Light & Midnight Cocoa Dark palettes, and zero-tofu ISO region badges (`[HK]`/`[JP]`/`[US]`).
-            - **Isolated `:vpn` Dual-Process Core**: Embeds Mihomo v1.19.35 + `sing-tun` (`libclash.so`) communicating exclusively over a Go UDS authenticating gateway (`0700` private dir, `0600` pre-serve socket, constant-time 256-bit per-session Bearer secret; zero TCP `:9090` listener).
-            - **Verified Pre-Release Gates**: Passed host Rust/Slint & Go UDS auth gateway unit tests, 100% CJK glyph coverage verification, Android 15+ **16KB ELF page alignment** checks (`llvm-readelf`), and the full **Android API 34 x86_64 KVM Emulator UI & Functional Walkthrough** (real touch taps, `clash://` deep link import, VPN consent, `:vpn` loopback HTTP 200 proxy verification, PSS memory guard, and zero-crash logcat gate).
-
-            ### Downloads / 安装包选择
-            - **`clash-macaron-android-${{ steps.meta.outputs.tag }}-arm64-v8a.apk`**: Recommended for modern 64-bit ARM Android phones & tablets / 绝大多数现代 64 位 Android 手机与平板推荐下载。
-            - **`clash-macaron-android-${{ steps.meta.outputs.tag }}-x86_64.apk`**: For x86_64 emulators, Chromebooks, and x86 Android tablets / 适用于 x86_64 模拟器及 Chromebook。
-            - **`SHA256SUMS.txt`**: SHA-256 verification checksums / 校验和文件。
