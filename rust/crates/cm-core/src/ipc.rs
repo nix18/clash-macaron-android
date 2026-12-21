@@ -30,6 +30,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const MAX_TRAFFIC_POINTS: usize = 60;
 pub const MAX_LOG_ENTRIES: usize = 150;
+pub const MAX_LIVE_CONNECTIONS: usize = 500;
 pub const MAX_CLOSED_CONNECTIONS: usize = 60;
 pub const DEFAULT_DELAY_CONCURRENCY: usize = 8;
 

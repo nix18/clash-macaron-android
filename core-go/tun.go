@@ -10,7 +10,9 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/metacubex/mihomo/component/proxydialer"
 	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/sing_tun"
 	"github.com/metacubex/mihomo/tunnel"
@@ -89,6 +91,52 @@ func buildTunOptions(stack, gateway, dns string) (LC.Tun, error) {
 	}, nil
 }
 
+// tunInnerTunnel preserves every tunnel interface implemented by Mihomo's
+// global tunnel.Tunnel (C.Tunnel, provider.Tunnel, and proxydialer.Tunnel).
+// sing_tun.New performs an unchecked type assertion `tunnel.(P.Tunnel)`, so
+// embedding only C.Tunnel would panic at runtime when starting Android TUN.
+type tunInnerTunnel interface {
+	proxydialer.Tunnel
+	P.Tunnel
+}
+
+// tunLoopGuardTunnel drops any non-hijacked TCP/UDP traffic targeting the TUN
+// interface subnet before it enters Mihomo's routing table. Port-53 DNS is
+// hijacked earlier inside sing_tun.ListenerHandler before reaching C.Tunnel,
+// while DoT/DoQ (:853) or other probes to 172.19.0.2 / fdfe:dcba:9876::2 are
+// rejected immediately across RULE, GLOBAL, and DIRECT modes (including
+// unconnected UDP packets that bypass Dialer.Control remote address checks).
+type tunLoopGuardTunnel struct {
+	tunInnerTunnel
+	tunPrefixes []netip.Prefix
+}
+
+var (
+	_ C.Tunnel           = (*tunLoopGuardTunnel)(nil)
+	_ P.Tunnel           = (*tunLoopGuardTunnel)(nil)
+	_ proxydialer.Tunnel = (*tunLoopGuardTunnel)(nil)
+)
+
+func (g *tunLoopGuardTunnel) HandleTCPConn(conn net.Conn, metadata *C.Metadata) {
+	if metadata != nil && isIPInPrefixes(metadata.DstIP, g.tunPrefixes) {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		return
+	}
+	g.tunInnerTunnel.HandleTCPConn(conn, metadata)
+}
+
+func (g *tunLoopGuardTunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
+	if metadata != nil && isIPInPrefixes(metadata.DstIP, g.tunPrefixes) {
+		if packet != nil {
+			packet.Drop()
+		}
+		return
+	}
+	g.tunInnerTunnel.HandleUDPPacket(packet, metadata)
+}
+
 // StartTun attaches a sing-tun listener to an existing Android VpnService TUN
 // file descriptor.
 //
@@ -117,7 +165,11 @@ func StartTun(fd int, stack, gateway, dns string) (io.Closer, error) {
 	}
 	options.FileDescriptor = dupFd
 
-	listener, err := sing_tun.New(options, tunnel.Tunnel)
+	guardedTunnel := &tunLoopGuardTunnel{
+		tunInnerTunnel: tunnel.Tunnel,
+		tunPrefixes:    parseTunPrefixes(gateway),
+	}
+	listener, err := sing_tun.New(options, guardedTunnel)
 	if err != nil {
 		return nil, fmt.Errorf("sing_tun.New failed: %w", err)
 	}

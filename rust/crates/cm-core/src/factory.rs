@@ -24,6 +24,12 @@ const DEFAULT_FAKE_IP_FILTER: &[&str] = &[
     "+.msftconnecttest.com",
     "+.msftncsi.com",
 ];
+// Guard against Android netd Private DNS (DoT :853) or other non-53 probes to
+// the TUN interface subnet looping back into tun0 via LAN/DIRECT rules.
+const TUN_LOOP_GUARD_RULES: &[&str] = &[
+    "IP-CIDR,172.19.0.0/30,REJECT,no-resolve",
+    "IP-CIDR6,fdfe:dcba:9876::/126,REJECT,no-resolve",
+];
 
 fn ykey(s: &str) -> Value {
     Value::String(s.to_string())
@@ -338,9 +344,26 @@ fn synthesize_android_runtime_doc(
         };
         root.insert(ykey("log-level"), ykey(normalized_level));
 
-        if !root.contains_key("rules") {
-            root.insert(ykey("rules"), Value::Sequence(vec![ykey("MATCH,DIRECT")]));
+        let mut guarded_rules: Vec<Value> = TUN_LOOP_GUARD_RULES.iter().map(|r| ykey(r)).collect();
+        match root.remove("rules") {
+            Some(Value::Sequence(existing)) => {
+                for entry in existing {
+                    let is_dup = entry.as_str().is_some_and(|s| {
+                        let trimmed = s.trim();
+                        TUN_LOOP_GUARD_RULES
+                            .iter()
+                            .any(|g| trimmed.eq_ignore_ascii_case(g))
+                    });
+                    if !is_dup {
+                        guarded_rules.push(entry);
+                    }
+                }
+            }
+            _ => {
+                guarded_rules.push(ykey("MATCH,DIRECT"));
+            }
         }
+        root.insert(ykey("rules"), Value::Sequence(guarded_rules));
     }
 
     serde_yaml_ng::to_string(&doc).context("failed to serialize compiled Android Mihomo config")
@@ -407,6 +430,82 @@ fn push_default_fake_ip_filter(out: &mut String, indent: &str) {
     }
 }
 
+fn push_tun_loop_guard_rules(out: &mut String, indent: &str) {
+    for rule in TUN_LOOP_GUARD_RULES {
+        out.push_str(indent);
+        out.push_str("- ");
+        out.push_str(rule);
+        out.push('\n');
+    }
+}
+
+/// Strips a trailing `# ...` YAML comment outside single/double quotes.
+fn strip_yaml_inline_comment(value: &str) -> &str {
+    let bytes = value.as_bytes();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut escaped = false;
+    for (idx, &b) in bytes.iter().enumerate() {
+        if in_double {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_double = false;
+            }
+            continue;
+        }
+        if in_single {
+            if b == b'\'' {
+                in_single = false;
+            }
+            continue;
+        }
+        match b {
+            b'"' => in_double = true,
+            b'\'' => in_single = true,
+            b'#' if idx == 0 || bytes[idx - 1].is_ascii_whitespace() => {
+                return value[..idx].trim_end();
+            }
+            _ => {}
+        }
+    }
+    value.trim_end()
+}
+
+/// Injects `TUN_LOOP_GUARD_RULES` at the front of a YAML flow sequence (`[...]` or `[`).
+/// Returns `Some(rewritten_fragment)` when `flow` begins with `[`.
+fn inject_guard_into_flow_rules(flow: &str) -> Option<String> {
+    let trimmed = strip_yaml_inline_comment(flow).trim();
+    let after_open = trimmed.strip_prefix('[')?;
+    let mut guard_items = String::new();
+    for (i, rule) in TUN_LOOP_GUARD_RULES.iter().enumerate() {
+        if i > 0 {
+            guard_items.push_str(", ");
+        }
+        guard_items.push('"');
+        guard_items.push_str(rule);
+        guard_items.push('"');
+    }
+    if let Some(inner) = after_open.strip_suffix(']') {
+        let inner_trimmed = inner.trim();
+        if inner_trimmed.is_empty() {
+            Some(format!("[{guard_items}]"))
+        } else {
+            Some(format!("[{guard_items}, {inner_trimmed}]"))
+        }
+    } else {
+        // Multi-line flow sequence starting with `[`
+        let rest = after_open.trim();
+        if rest.is_empty() {
+            Some(format!("[{guard_items},"))
+        } else {
+            Some(format!("[{guard_items}, {rest}"))
+        }
+    }
+}
+
 /// Tolerant fallback runtime synthesis for Clash/Mihomo YAMLs that Go `yaml.v3` accepts
 /// (e.g., duplicate keys or YAML 1.1 quirks) when strict `serde_yaml_ng` fails.
 fn synthesize_tolerant_android_runtime_yaml(
@@ -422,9 +521,15 @@ fn synthesize_tolerant_android_runtime_yaml(
     let mut in_dns_block = false;
     let mut has_fake_ip_filter_in_dns = false;
     let mut dns_child_indent: Option<String> = None;
+    let mut has_rules_block = false;
+    let mut pending_rules_guard_inject = false;
 
     for line in clean.lines() {
         if let Some(key) = top_level_yaml_key(line) {
+            if pending_rules_guard_inject {
+                push_tun_loop_guard_rules(&mut kept, "  ");
+                pending_rules_guard_inject = false;
+            }
             if in_dns_block && !has_fake_ip_filter_in_dns {
                 push_default_fake_ip_filter(&mut kept, dns_child_indent.as_deref().unwrap_or("  "));
                 has_fake_ip_filter_in_dns = true;
@@ -439,28 +544,90 @@ fn synthesize_tolerant_android_runtime_yaml(
                 continue;
             }
             skipping_block = false;
+            if key == "rules" {
+                has_rules_block = true;
+                let after_colon = line
+                    .split_once(':')
+                    .map(|(_, rest)| strip_yaml_inline_comment(rest).trim())
+                    .unwrap_or("");
+                let (anchor_prefix, value_part) = if after_colon.starts_with('&') {
+                    match after_colon.find(char::is_whitespace) {
+                        Some(idx) => (Some(&after_colon[..idx]), after_colon[idx..].trim_start()),
+                        None => (Some(after_colon), ""),
+                    }
+                } else {
+                    (None, after_colon)
+                };
+                if value_part.is_empty() {
+                    pending_rules_guard_inject = true;
+                } else if value_part.eq_ignore_ascii_case("null") || value_part == "~" {
+                    if let Some(anchor) = anchor_prefix {
+                        kept.push_str("rules: ");
+                        kept.push_str(anchor);
+                        kept.push('\n');
+                    } else {
+                        kept.push_str("rules:\n");
+                    }
+                    push_tun_loop_guard_rules(&mut kept, "  ");
+                    kept.push_str("  - MATCH,DIRECT\n");
+                    continue;
+                } else if let Some(rewritten) = inject_guard_into_flow_rules(value_part) {
+                    kept.push_str("rules: ");
+                    if let Some(anchor) = anchor_prefix {
+                        kept.push_str(anchor);
+                        kept.push(' ');
+                    }
+                    kept.push_str(&rewritten);
+                    kept.push('\n');
+                    continue;
+                }
+            }
         } else if skipping_block {
             if line.starts_with(' ') || line.starts_with('\t') || line.trim().is_empty() {
                 continue;
             }
             skipping_block = false;
-        } else if in_dns_block {
-            let trimmed = line.trim_start();
-            if !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('-') {
-                let indent_len = line.len() - trimmed.len();
-                if indent_len > 0 && dns_child_indent.is_none() {
-                    dns_child_indent = Some(line[..indent_len].to_string());
+        } else {
+            if pending_rules_guard_inject {
+                let trimmed = line.trim_start();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') {
+                    let indent_len = line.len() - trimmed.len();
+                    let indent = &line[..indent_len];
+                    if trimmed.starts_with('-') {
+                        push_tun_loop_guard_rules(&mut kept, indent);
+                        pending_rules_guard_inject = false;
+                    } else if let Some(rewritten) = inject_guard_into_flow_rules(trimmed) {
+                        kept.push_str(indent);
+                        kept.push_str(&rewritten);
+                        kept.push('\n');
+                        pending_rules_guard_inject = false;
+                        continue;
+                    } else {
+                        pending_rules_guard_inject = false;
+                    }
                 }
-                if let Some((sub_key, _)) = trimmed.split_once(':') {
-                    let clean_sub = sub_key.trim().trim_matches('"').trim_matches('\'');
-                    if clean_sub == "fake-ip-filter" {
-                        has_fake_ip_filter_in_dns = true;
+            }
+            if in_dns_block {
+                let trimmed = line.trim_start();
+                if !trimmed.is_empty() && !trimmed.starts_with('#') && !trimmed.starts_with('-') {
+                    let indent_len = line.len() - trimmed.len();
+                    if indent_len > 0 && dns_child_indent.is_none() {
+                        dns_child_indent = Some(line[..indent_len].to_string());
+                    }
+                    if let Some((sub_key, _)) = trimmed.split_once(':') {
+                        let clean_sub = sub_key.trim().trim_matches('"').trim_matches('\'');
+                        if clean_sub == "fake-ip-filter" {
+                            has_fake_ip_filter_in_dns = true;
+                        }
                     }
                 }
             }
         }
         kept.push_str(line);
         kept.push('\n');
+    }
+    if pending_rules_guard_inject {
+        push_tun_loop_guard_rules(&mut kept, "  ");
     }
     if in_dns_block && !has_fake_ip_filter_in_dns {
         push_default_fake_ip_filter(&mut kept, dns_child_indent.as_deref().unwrap_or("  "));
@@ -510,6 +677,11 @@ fn synthesize_tolerant_android_runtime_yaml(
         kept.push_str(
             "  default-nameserver:\n    - 223.5.5.5\n    - 119.29.29.29\n    - 1.1.1.1\n  nameserver:\n    - https://doh.pub/dns-query\n    - https://dns.alidns.com/dns-query\n    - https://1.1.1.1/dns-query\n",
         );
+    }
+    if !has_rules_block {
+        kept.push_str("rules:\n");
+        push_tun_loop_guard_rules(&mut kept, "  ");
+        kept.push_str("  - MATCH,DIRECT\n");
     }
     kept
 }
@@ -1037,6 +1209,20 @@ rules:
         let def_ns = doc["dns"]["default-nameserver"].as_sequence().unwrap();
         assert!(def_ns.iter().any(|v| v.as_str() == Some("223.5.5.5")));
 
+        let compiled_rules = doc["rules"].as_sequence().unwrap();
+        assert_eq!(
+            compiled_rules[0].as_str(),
+            Some("IP-CIDR,172.19.0.0/30,REJECT,no-resolve")
+        );
+        assert_eq!(
+            compiled_rules[1].as_str(),
+            Some("IP-CIDR6,fdfe:dcba:9876::/126,REJECT,no-resolve")
+        );
+        assert_eq!(
+            compiled_rules[2].as_str(),
+            Some("DOMAIN-SUFFIX,google.com,PROXY")
+        );
+
         // Verify offline preview extraction
         let (groups, rules) = extract_preview_from_yaml(profile_yaml).unwrap();
         assert_eq!(groups.len(), 1);
@@ -1117,12 +1303,63 @@ rules:
         assert!(out.contains("'+.msftncsi.com'"));
         assert!(!out.contains("redir-port:"));
         assert!(!out.contains("tproxy-port:"));
+        let guard_v4_pos = out
+            .find("IP-CIDR,172.19.0.0/30,REJECT,no-resolve")
+            .expect("tolerant synthesis must inject IPv4 TUN loop guard rule");
+        let guard_v6_pos = out
+            .find("IP-CIDR6,fdfe:dcba:9876::/126,REJECT,no-resolve")
+            .expect("tolerant synthesis must inject IPv6 TUN loop guard rule");
+        let match_pos = out
+            .find("MATCH,Proxy")
+            .expect("original MATCH rule preserved");
+        assert!(guard_v4_pos < match_pos && guard_v6_pos < match_pos);
 
         let endpoints = extract_proxy_endpoints_from_yaml(dup_yaml);
         assert_eq!(
             endpoints.get("🇭🇰 HK 01"),
             Some(&("1.2.3.4".to_string(), 443))
         );
+
+        // Verify tolerant synthesis preserves valid YAML for flow-style, anchored, and null rules
+        for (label, rules_snippet, expect_match) in [
+            ("inline_flow", "rules: [\"MATCH,Proxy\"]\n", true),
+            ("empty_flow_comment", "rules: [ ] # empty\n", false),
+            ("indented_flow", "rules:\n  [\"MATCH,Proxy\"]\n", true),
+            ("null_rules", "rules: null # none\n", true),
+            (
+                "anchored_inline_flow",
+                "rules: &r [\"MATCH,Proxy\"]\n",
+                true,
+            ),
+            ("anchored_empty_flow", "rules: &r []\n", false),
+            ("anchored_null", "rules: &r null\n", true),
+            ("anchored_block", "rules: &r\n  - MATCH,Proxy\n", true),
+        ] {
+            let flow_yaml = format!("proxies: []\nproxy-groups: []\n{rules_snippet}");
+            let rendered =
+                synthesize_tolerant_android_runtime_yaml(&flow_yaml, &app_cfg, &mihomo_cfg, None);
+            let parsed: Value = serde_yaml_ng::from_str(&rendered)
+                .unwrap_or_else(|e| panic!("case {label} produced invalid YAML: {e}\n{rendered}"));
+            let seq = parsed["rules"]
+                .as_sequence()
+                .unwrap_or_else(|| panic!("case {label} missing rules sequence:\n{rendered}"));
+            assert_eq!(
+                seq[0].as_str(),
+                Some("IP-CIDR,172.19.0.0/30,REJECT,no-resolve"),
+                "case {label}"
+            );
+            assert_eq!(
+                seq[1].as_str(),
+                Some("IP-CIDR6,fdfe:dcba:9876::/126,REJECT,no-resolve"),
+                "case {label}"
+            );
+            if expect_match {
+                assert!(
+                    seq.len() >= 3,
+                    "case {label} dropped original/fallback MATCH"
+                );
+            }
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

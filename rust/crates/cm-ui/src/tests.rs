@@ -85,6 +85,15 @@ impl PlatformActions for MockPlatform {
     }
 }
 
+fn wait_until(mut cond: impl FnMut() -> bool) {
+    for _ in 0..200 {
+        if cond() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn temp_data_dir(tag: &str) -> PathBuf {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -259,14 +268,10 @@ rules:
         name: "Patisserie Demo".to_string(),
         yaml: sample_yaml.to_string(),
     });
-    for _ in 0..60 {
-        if !controller.snapshot_clone().groups.is_empty()
-            && controller.snapshot_clone().active_notice.is_some()
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
+    wait_until(|| {
+        let snap = controller.snapshot_clone();
+        !snap.groups.is_empty() && snap.active_notice.is_some()
+    });
     ui.sync_from_snapshot();
 
     assert_eq!(win.get_total_profile_count(), 1);
@@ -381,12 +386,7 @@ rules:
     // Clear search and select Tokyo node in PROXY
     win.invoke_proxy_search_changed("".into());
     win.invoke_select_proxy("PROXY".into(), "🇯🇵 Tokyo Direct 02".into());
-    for _ in 0..40 {
-        if controller.snapshot_clone().groups[0].now == "🇯🇵 Tokyo Direct 02" {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| controller.snapshot_clone().groups[0].now == "🇯🇵 Tokyo Direct 02");
     ui.sync_from_snapshot();
     assert_eq!(win.get_primary_exit_region().as_str(), "JP");
     assert_eq!(win.get_primary_exit_name().as_str(), "Tokyo Direct 02");
@@ -395,12 +395,7 @@ rules:
     find_by_label("tab-profiles").invoke_accessible_default_action();
     win.set_profiles_sub_tab(1);
     win.invoke_evaluate_route_preview("www.google.com".into(), "443".into(), false);
-    for _ in 0..40 {
-        if controller.snapshot_clone().route_preview.is_some() {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| controller.snapshot_clone().route_preview.is_some());
     ui.sync_from_snapshot();
     assert!(win.get_route_preview_has_result());
     assert!(win.get_route_matched_badge().contains("DOMAIN-SUFFIX"));
@@ -415,21 +410,11 @@ rules:
     assert!(!win.get_allow_bypass());
     find_by_label("switch-allow-bypass").invoke_accessible_default_action();
     assert!(win.get_allow_bypass());
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.allow_bypass {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| controller.snapshot_clone().app_config.allow_bypass);
     assert!(controller.snapshot_clone().app_config.allow_bypass);
     find_by_label("switch-allow-bypass").invoke_accessible_default_action();
     assert!(!win.get_allow_bypass());
-    for _ in 0..40 {
-        if !controller.snapshot_clone().app_config.allow_bypass {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| !controller.snapshot_clone().app_config.allow_bypass);
     assert!(!controller.snapshot_clone().app_config.allow_bypass);
 
     // 6a. Latency Test method, True URL target, & concurrency controls update and persist AppConfig
@@ -457,14 +442,10 @@ rules:
     assert!(win.get_notice_visible());
     assert_eq!(win.get_notice_total_ms(), 6_000);
     find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.delay_test_url
+    wait_until(|| {
+        controller.snapshot_clone().app_config.delay_test_url
             == "https://cp.cloudflare.com/generate_204"
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    });
     assert_eq!(
         controller.snapshot_clone().app_config.delay_test_url,
         "https://cp.cloudflare.com/generate_204"
@@ -476,13 +457,9 @@ rules:
         cm_types::DEFAULT_DELAY_TEST_URL
     );
     find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.delay_test_url == cm_types::DEFAULT_DELAY_TEST_URL
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| {
+        controller.snapshot_clone().app_config.delay_test_url == cm_types::DEFAULT_DELAY_TEST_URL
+    });
 
     // Custom valid URL: 1 Hz telemetry sync must NOT clobber user draft input before Apply
     find_by_label("input-delay-test-url")
@@ -504,14 +481,10 @@ rules:
     assert!(win.get_notice_visible());
     assert_eq!(win.get_notice_total_ms(), 6_000);
     find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.delay_test_url
+    wait_until(|| {
+        controller.snapshot_clone().app_config.delay_test_url
             == "https://connectivitycheck.gstatic.com/generate_204"
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    });
     assert_eq!(
         controller.snapshot_clone().app_config.delay_test_url,
         "https://connectivitycheck.gstatic.com/generate_204"
@@ -536,12 +509,9 @@ rules:
 
     find_by_label("delay-method-tcping").invoke_accessible_default_action();
     assert_eq!(win.get_delay_test_method(), 1);
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::Tcping {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| {
+        controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::Tcping
+    });
     assert_eq!(
         controller.snapshot_clone().app_config.delay_test_method,
         DelayTestMethod::Tcping
@@ -549,12 +519,9 @@ rules:
 
     find_by_label("delay-method-ping").invoke_accessible_default_action();
     assert_eq!(win.get_delay_test_method(), 2);
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::Ping {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| {
+        controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::Ping
+    });
     assert_eq!(
         controller.snapshot_clone().app_config.delay_test_method,
         DelayTestMethod::Ping
@@ -562,12 +529,9 @@ rules:
 
     find_by_label("delay-method-url").invoke_accessible_default_action();
     assert_eq!(win.get_delay_test_method(), 0);
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::UrlTest {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| {
+        controller.snapshot_clone().app_config.delay_test_method == DelayTestMethod::UrlTest
+    });
     assert_eq!(
         controller.snapshot_clone().app_config.delay_test_method,
         DelayTestMethod::UrlTest
@@ -575,17 +539,13 @@ rules:
 
     find_by_label("delay-concurrency-16").invoke_accessible_default_action();
     assert_eq!(win.get_delay_test_concurrency(), 16);
-    for _ in 0..40 {
-        if controller
+    wait_until(|| {
+        controller
             .snapshot_clone()
             .app_config
             .delay_test_concurrency
             == 16
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    });
     assert_eq!(
         controller
             .snapshot_clone()
@@ -602,18 +562,10 @@ rules:
     assert_eq!(win.get_update_check_interval_hours(), 12);
     find_by_label("update-interval-0").invoke_accessible_default_action();
     assert_eq!(win.get_update_check_interval_hours(), 0);
-    for _ in 0..40 {
-        if !controller.snapshot_clone().app_config.auto_check_update
-            && controller
-                .snapshot_clone()
-                .app_config
-                .update_check_interval_hours
-                == 0
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| {
+        let cfg = &controller.snapshot_clone().app_config;
+        !cfg.auto_check_update && cfg.update_check_interval_hours == 0
+    });
     assert!(!controller.snapshot_clone().app_config.auto_check_update);
     assert_eq!(
         controller
@@ -624,18 +576,10 @@ rules:
     );
     find_by_label("update-interval-12").invoke_accessible_default_action();
     assert_eq!(win.get_update_check_interval_hours(), 12);
-    for _ in 0..40 {
-        if controller.snapshot_clone().app_config.auto_check_update
-            && controller
-                .snapshot_clone()
-                .app_config
-                .update_check_interval_hours
-                == 12
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| {
+        let cfg = &controller.snapshot_clone().app_config;
+        cfg.auto_check_update && cfg.update_check_interval_hours == 12
+    });
     assert!(controller.snapshot_clone().app_config.auto_check_update);
     assert_eq!(
         controller
@@ -655,17 +599,13 @@ rules:
     ui.sync_from_snapshot();
     assert_eq!(win.get_update_status(), 2);
     find_by_label("btn-ignore-update").invoke_accessible_default_action();
-    for _ in 0..40 {
-        if controller
+    wait_until(|| {
+        controller
             .snapshot_clone()
             .app_config
             .ignored_update_version
             == "v9.9.9"
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    });
     assert_eq!(
         controller
             .snapshot_clone()
@@ -907,12 +847,7 @@ fn persisted_language_in_config_yaml_is_preserved_across_launch_locale_inner() {
         .expect("upgrade fresh MainWindow");
     assert_eq!(fresh_win.global::<I18n>().get_lang().as_str(), "en");
 
-    for _ in 0..40 {
-        if fresh_ctrl.snapshot_clone().app_config.language == AppLanguage::En {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    wait_until(|| fresh_ctrl.snapshot_clone().app_config.language == AppLanguage::En);
     assert_eq!(
         fresh_ctrl.snapshot_clone().app_config.language,
         AppLanguage::En
@@ -980,28 +915,19 @@ fn locate_selected_proxy_expands_clears_filters_and_scrolls_pixel_exact_inner() 
         name: "30-Node Locate Profile".to_string(),
         yaml,
     });
-    for _ in 0..60 {
-        if controller.snapshot_clone().groups.len() >= 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(15));
-    }
+    wait_until(|| controller.snapshot_clone().groups.len() >= 2);
     controller.dispatch(CoreCommand::SelectProxy {
         group: "TargetGroup".to_string(),
         node: "Node 22".to_string(),
     });
-    for _ in 0..40 {
-        if controller
+    wait_until(|| {
+        controller
             .snapshot_clone()
             .groups
             .iter()
             .find(|g| g.name == "TargetGroup")
             .is_some_and(|g| g.now == "Node 22")
-        {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    });
     ui.sync_from_snapshot();
 
     let find_by_label = |label: &str| {

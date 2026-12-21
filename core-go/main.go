@@ -53,6 +53,7 @@ const (
 
 var (
 	errTooManyOpenFiles = errors.New("open file descriptor limit guard (75% RLIMIT_NOFILE) reached")
+	errTunSelfLoop      = errors.New("refusing self-loop dial into TUN subnet")
 
 	hooksOnce   sync.Once
 	logRingOnce sync.Once
@@ -225,10 +226,11 @@ func cancelPostStartGc() {
 }
 
 type runningTun struct {
-	closer io.Closer
-	handle unsafe.Pointer
-	closed bool
-	limit  *semaphore.Weighted
+	closer      io.Closer
+	handle      unsafe.Pointer
+	closed      bool
+	limit       *semaphore.Weighted
+	tunPrefixes []netip.Prefix
 }
 
 func isLoopbackAddress(address string) bool {
@@ -246,6 +248,9 @@ func isLoopbackAddress(address string) bool {
 func (t *runningTun) socketHook(network, address string, conn syscall.RawConn) error {
 	if strings.HasPrefix(network, "unix") {
 		return nil
+	}
+	if isAddressInPrefixes(address, t.tunPrefixes) {
+		return errTunSelfLoop
 	}
 	if !allowNewConnection() {
 		return errTooManyOpenFiles
@@ -509,8 +514,9 @@ func goStartTun(tunFd C.int, cStack *C.char, cGateway *C.char, cDns *C.char, han
 	dns := C.GoString(cDns)
 
 	rt := &runningTun{
-		handle: handle,
-		limit:  semaphore.NewWeighted(maxCallbackConcurrent),
+		handle:      handle,
+		limit:       semaphore.NewWeighted(maxCallbackConcurrent),
+		tunPrefixes: parseTunPrefixes(gateway),
 	}
 
 	activeTun.Store(rt)

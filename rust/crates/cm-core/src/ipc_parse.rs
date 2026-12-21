@@ -1,4 +1,6 @@
-use crate::ipc::{MAX_CLOSED_CONNECTIONS, MAX_LOG_ENTRIES, MAX_TRAFFIC_POINTS};
+use crate::ipc::{
+    MAX_CLOSED_CONNECTIONS, MAX_LIVE_CONNECTIONS, MAX_LOG_ENTRIES, MAX_TRAFFIC_POINTS,
+};
 use anyhow::{Context, Result};
 use cm_types::{
     ConnectionView, LogEntry, LogLevel, OutboundMode, ProxyGroupView, ProxyNodeView, RuleView,
@@ -342,8 +344,11 @@ struct RawConnectionMeta {
 pub fn parse_connections_bytes(bytes: &[u8]) -> Result<Vec<ConnectionView>> {
     let parsed: RawConnectionsEnvelope =
         serde_json::from_slice(bytes).context("failed to parse /connections JSON")?;
-    let mut out = Vec::with_capacity(parsed.connections.len());
+    let mut out = Vec::with_capacity(parsed.connections.len().min(MAX_LIVE_CONNECTIONS));
     for item in parsed.connections {
+        if out.len() >= MAX_LIVE_CONNECTIONS {
+            break;
+        }
         if item.id.is_empty() {
             continue;
         }
@@ -557,8 +562,15 @@ impl ConnectionTracker {
             }
         }
 
+        // Drop any previously recorded closed entry whose ID is active again
+        // (e.g., after a truncated >MAX_LIVE_CONNECTIONS snapshot).
+        self.closed_ring.retain(|c| !active_ids.contains(&c.id));
+
+        // When the live snapshot hit MAX_LIVE_CONNECTIONS, missing IDs may simply
+        // be omitted from Go's unordered map truncation rather than actually closed.
+        let truncated = active.len() >= MAX_LIVE_CONNECTIONS;
         for mut prev in self.prev_active.drain(..) {
-            if !active_ids.contains(&prev.id) {
+            if !truncated && !active_ids.contains(&prev.id) {
                 prev.closed = true;
                 prev.upload_speed = 0;
                 prev.download_speed = 0;
@@ -645,5 +657,27 @@ mod tests {
         assert_eq!(entries[0].payload, "hello");
 
         assert!(parse_buffered_logs_since_bytes(b"{}").is_err());
+
+        // Connection parser caps abnormal bursts at MAX_LIVE_CONNECTIONS to protect UI RAM.
+        let mut many_items = Vec::with_capacity(MAX_LIVE_CONNECTIONS + 50);
+        for i in 0..(MAX_LIVE_CONNECTIONS + 50) {
+            many_items.push(format!(r#"{{"id":"c{i}","metadata":{{}}}}"#));
+        }
+        let burst_json = format!(r#"{{"connections":[{}]}}"#, many_items.join(","));
+        let burst_conns = parse_connections_bytes(burst_json.as_bytes()).unwrap();
+        assert_eq!(burst_conns.len(), MAX_LIVE_CONNECTIONS);
+
+        // Truncated snapshots must not flood closed_ring with false-closed entries.
+        let mut tracker = ConnectionTracker::default();
+        let t0 = Instant::now();
+        let _ = tracker.reconcile(burst_conns.clone(), t0);
+        let shifted: Vec<ConnectionView> = (1..=MAX_LIVE_CONNECTIONS)
+            .map(|i| ConnectionView {
+                id: format!("c{i}"),
+                ..burst_conns[0].clone()
+            })
+            .collect();
+        let after_truncated = tracker.reconcile(shifted, t0 + std::time::Duration::from_secs(1));
+        assert!(after_truncated.iter().all(|c| !c.closed));
     }
 }
