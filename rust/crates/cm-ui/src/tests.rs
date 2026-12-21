@@ -407,10 +407,30 @@ rules:
     assert!(win.get_route_matched_badge().contains("google.com"));
     assert_eq!(win.get_route_final_exit().as_str(), "JP · Tokyo Direct 02");
 
-    // 6. Per-App Proxy mode toggle + Latency Test settings + 500-app list search filter
+    // 6. Per-App Proxy mode toggle + allowBypass toggle + Latency Test settings + 500-app list search filter
     find_by_label("tab-settings").invoke_accessible_default_action();
     find_by_label("btn-per-app-allow").invoke_accessible_default_action();
     assert_eq!(win.get_per_app_mode(), 1);
+
+    assert!(!win.get_allow_bypass());
+    find_by_label("switch-allow-bypass").invoke_accessible_default_action();
+    assert!(win.get_allow_bypass());
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.allow_bypass {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(controller.snapshot_clone().app_config.allow_bypass);
+    find_by_label("switch-allow-bypass").invoke_accessible_default_action();
+    assert!(!win.get_allow_bypass());
+    for _ in 0..40 {
+        if !controller.snapshot_clone().app_config.allow_bypass {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!controller.snapshot_clone().app_config.allow_bypass);
 
     // 6a. Latency Test method, True URL target, & concurrency controls update and persist AppConfig
     assert_eq!(win.get_delay_test_method(), 0);

@@ -255,6 +255,14 @@ export global I18n {
         lang == "en" ? "Bypass LAN Subnets" :
         lang == "ja" ? "LAN サブネットをバイパス" :
         "绕过局域网地址";
+    out property <string> opt-allow-bypass:
+        lang == "en" ? "Allow Apps to Bypass VPN" :
+        lang == "ja" ? "アプリの VPN バイパスを許可" :
+        "允许应用绕过 VPN";
+    out property <string> allow-bypass-hint:
+        lang == "en" ? "Keep off so Google Play / FCM prompts stay inside the VPN tunnel. Takes effect after reconnecting." :
+        lang == "ja" ? "オフにすると Google Play / FCM 通知が VPN 経由になります。再接続後に反映されます。" :
+        "建议关闭，以免 Google Play / FCM 推送（如两位数验证码）绕过 VPN 导致收不到；重连后生效。";
     out property <string> opt-ipv6:
         lang == "en" ? "Enable IPv6" :
         lang == "ja" ? "IPv6 を有効化" :

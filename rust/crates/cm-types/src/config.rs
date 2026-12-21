@@ -404,6 +404,8 @@ pub struct AppConfig {
     #[serde(default = "default_true", deserialize_with = "deserialize_null_true")]
     pub bypass_lan: bool,
     #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub allow_bypass: bool,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub ipv6: bool,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub auto_connect_on_boot: bool,
@@ -450,6 +452,7 @@ impl Default for AppConfig {
             per_app_mode: PerAppProxyMode::All,
             per_app_packages: Vec::new(),
             bypass_lan: true,
+            allow_bypass: false,
             ipv6: false,
             auto_connect_on_boot: false,
             hide_from_recents: true,

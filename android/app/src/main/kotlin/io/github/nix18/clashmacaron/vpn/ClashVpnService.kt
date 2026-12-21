@@ -285,6 +285,7 @@ class ClashVpnService : VpnService() {
                     ?: saved.perAppPackagesCsv,
                 ipv6 = intent.getBooleanExtra(VpnIpc.EXTRA_IPV6, saved.ipv6),
                 bypassLan = intent.getBooleanExtra(VpnIpc.EXTRA_BYPASS_LAN, saved.bypassLan),
+                allowBypass = intent.getBooleanExtra(VpnIpc.EXTRA_ALLOW_BYPASS, saved.allowBypass),
                 mixedPort = intent.getIntExtra(VpnIpc.EXTRA_MIXED_PORT, saved.mixedPort),
                 mode = VpnIpc.normalizeMode(intent.getStringExtra(VpnIpc.EXTRA_MODE) ?: saved.mode),
                 startedAtMs = 0L,
@@ -704,7 +705,13 @@ class ClashVpnService : VpnService() {
             .addAddress(TUN_IPV4_ADDR, TUN_IPV4_PREFIX)
             .addDnsServer(TUN_IPV4_DNS)
             .setBlocking(false)
-            .allowBypass()
+
+        // Default off: calling allowBypass() lets Google Play Services FCM (mtalk.google.com:5228)
+        // bind directly to the physical network and bypass the VPN tunnel, breaking Google Prompts
+        // on networks where direct access to Google is blocked.
+        if (params.allowBypass) {
+            builder.allowBypass()
+        }
 
         if (params.ipv6) {
             builder.addAddress(TUN_IPV6_ADDR, TUN_IPV6_PREFIX)

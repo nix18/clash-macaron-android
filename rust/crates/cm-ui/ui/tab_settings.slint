@@ -11,6 +11,7 @@ export component TabSettings inherits Rectangle {
     in property <int> installed-app-count: 0;
 
     in property <bool> bypass-lan: true;
+    in property <bool> allow-bypass: false;
     in property <bool> ipv6: false;
     in property <bool> auto-connect-on-boot: false;
     in property <bool> hide-from-recents: true;
@@ -29,7 +30,7 @@ export component TabSettings inherits Rectangle {
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
-    in property <string> app-version: "0.1.8";
+    in property <string> app-version: "0.1.9";
     in property <string> core-version: "";
     in property <bool> auto-check-update: true;
     in property <int> update-status: 0; // 0=Idle,1=Checking,2=Available,3=UpToDate,4=Downloading,5=ReadyToInstall,6=Error
@@ -41,6 +42,7 @@ export component TabSettings inherits Rectangle {
     callback set-per-app-mode(int);
     callback open-per-app-picker();
     callback set-bypass-lan(bool);
+    callback set-allow-bypass(bool);
     callback set-ipv6(bool);
     callback set-auto-connect-on-boot(bool);
     callback set-hide-from-recents(bool);
@@ -564,6 +566,29 @@ export component TabSettings inherits Rectangle {
                             acc-label: "switch-bypass-lan";
                             toggled(v) => { root.set-bypass-lan(v); }
                         }
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        alignment: space-between;
+                        Text {
+                            text: I18n.opt-allow-bypass;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                        }
+                        MacaronSwitch {
+                            checked: root.allow-bypass;
+                            acc-label: "switch-allow-bypass";
+                            toggled(v) => { root.set-allow-bypass(v); }
+                        }
+                    }
+
+                    Text {
+                        text: I18n.allow-bypass-hint;
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
                     }
 
                     HorizontalLayout {

@@ -24,6 +24,7 @@ internal data class VpnState(
     val perAppPackagesCsv: String = "",
     val ipv6: Boolean = false,
     val bypassLan: Boolean = true,
+    val allowBypass: Boolean = false,
     val mixedPort: Int = 7890,
     val mode: String = "rule",
     val startedAtMs: Long = 0L,
@@ -46,6 +47,7 @@ internal object VpnIpc {
     const val EXTRA_PER_APP_PACKAGES = "per_app_packages"
     const val EXTRA_IPV6 = "ipv6"
     const val EXTRA_BYPASS_LAN = "bypass_lan"
+    const val EXTRA_ALLOW_BYPASS = "allow_bypass"
     const val EXTRA_MIXED_PORT = "mixed_port"
     const val EXTRA_MODE = "mode"
     const val EXTRA_STARTED_AT_MS = "started_at_ms"
@@ -102,6 +104,7 @@ internal object VpnIpc {
                 perAppPackagesCsv = json.optString("perAppPackagesCsv", ""),
                 ipv6 = json.optBoolean("ipv6", false),
                 bypassLan = json.optBoolean("bypassLan", true),
+                allowBypass = json.optBoolean("allowBypass", false),
                 mixedPort = json.optInt("mixedPort", 7890),
                 mode = normalizeMode(json.optString("mode", "rule")),
                 startedAtMs = json.optLong("startedAtMs", 0L),
@@ -131,6 +134,7 @@ internal object VpnIpc {
             put("perAppPackagesCsv", state.perAppPackagesCsv)
             put("ipv6", state.ipv6)
             put("bypassLan", state.bypassLan)
+            put("allowBypass", state.allowBypass)
             put("mixedPort", state.mixedPort)
             put("mode", normalizeMode(state.mode))
             put("startedAtMs", state.startedAtMs)
@@ -227,6 +231,7 @@ internal object VpnIpc {
             putExtra(EXTRA_PER_APP_PACKAGES, state.perAppPackagesCsv)
             putExtra(EXTRA_IPV6, state.ipv6)
             putExtra(EXTRA_BYPASS_LAN, state.bypassLan)
+            putExtra(EXTRA_ALLOW_BYPASS, state.allowBypass)
             putExtra(EXTRA_MIXED_PORT, state.mixedPort)
             putExtra(EXTRA_MODE, normalizeMode(state.mode))
         }

@@ -49,7 +49,7 @@ export component MainWindow inherits Window {
     in-out property <string> vpn-error-text: "";
     in-out property <string> uptime-text: "00:00:00";
     in-out property <string> active-profile-name: "";
-    in-out property <string> app-version: "0.1.8";
+    in-out property <string> app-version: "0.1.9";
     in-out property <string> core-version: "";
     in-out property <int> outbound-mode: 0;
     in-out property <string> down-speed-text: "0 B/s";
@@ -98,6 +98,7 @@ export component MainWindow inherits Window {
     in-out property <[InstalledAppRowItem]> installed-apps: [];
 
     in-out property <bool> bypass-lan: true;
+    in-out property <bool> allow-bypass: false;
     in-out property <bool> ipv6: false;
     in-out property <bool> auto-connect-on-boot: false;
     in-out property <bool> hide-from-recents: true;
@@ -155,6 +156,7 @@ export component MainWindow inherits Window {
     callback apply-per-app-preset(int);
     callback toggle-app-package(string);
     callback set-bypass-lan(bool);
+    callback set-allow-bypass(bool);
     callback set-ipv6(bool);
     callback set-auto-connect-on-boot(bool);
     callback set-hide-from-recents(bool);
@@ -539,6 +541,7 @@ export component MainWindow inherits Window {
                     per-app-selected-count: root.per-app-selected-count;
                     installed-app-count: root.installed-app-count;
                     bypass-lan: root.bypass-lan;
+                    allow-bypass: root.allow-bypass;
                     ipv6: root.ipv6;
                     auto-connect-on-boot: root.auto-connect-on-boot;
                     hide-from-recents: root.hide-from-recents;
@@ -568,6 +571,7 @@ export component MainWindow inherits Window {
                         root.open-per-app-picker();
                     }
                     set-bypass-lan(v) => { root.set-bypass-lan(v); }
+                    set-allow-bypass(v) => { root.set-allow-bypass(v); }
                     set-ipv6(v) => { root.set-ipv6(v); }
                     set-auto-connect-on-boot(v) => { root.set-auto-connect-on-boot(v); }
                     set-hide-from-recents(v) => { root.set-hide-from-recents(v); }

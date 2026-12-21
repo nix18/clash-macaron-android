@@ -145,6 +145,7 @@ customNested:
         assert_eq!(cfg.per_app_mode, PerAppProxyMode::Allowlist);
         assert_eq!(cfg.per_app_packages.len(), 2);
         assert!(!cfg.bypass_lan);
+        assert!(!cfg.allow_bypass);
         assert!(cfg.ipv6);
         assert!(cfg.auto_connect_on_boot);
         assert_eq!(cfg.mixed_port, 7899);

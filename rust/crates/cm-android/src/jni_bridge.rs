@@ -165,6 +165,7 @@ impl AndroidBridge {
         per_app_packages_csv: &str,
         ipv6: bool,
         bypass_lan: bool,
+        allow_bypass: bool,
         mixed_port: i32,
     ) -> Result<bool> {
         self.with_env(|env, obj| {
@@ -190,13 +191,14 @@ impl AndroidBridge {
                 JValue::Object(&j_pkgs),
                 JValue::Bool(u8::from(ipv6)),
                 JValue::Bool(u8::from(bypass_lan)),
+                JValue::Bool(u8::from(allow_bypass)),
                 JValue::Int(mixed_port as jint),
             ];
             let val = env
                 .call_method(
                     obj,
                     "requestStartVpn",
-                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZI)Z",
+                    "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZZI)Z",
                     &args,
                 )
                 .context("JNI call ClashActivity.requestStartVpn failed")?;
@@ -367,6 +369,7 @@ impl VpnBackend for AndroidVpnBackend {
             &per_app_csv,
             app_cfg.ipv6,
             app_cfg.bypass_lan,
+            app_cfg.allow_bypass,
             i32::from(app_cfg.mixed_port),
         )?;
 

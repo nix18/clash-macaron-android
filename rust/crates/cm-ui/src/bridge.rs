@@ -196,6 +196,7 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
     window.set_per_app_mode(per_app_mode_to_int(st.effective_config.per_app_mode));
     window.set_per_app_selected_count(st.effective_config.per_app_packages.len() as i32);
     window.set_bypass_lan(st.effective_config.bypass_lan);
+    window.set_allow_bypass(st.effective_config.allow_bypass);
     window.set_ipv6(st.effective_config.ipv6);
     window.set_auto_connect_on_boot(st.effective_config.auto_connect_on_boot);
     window.set_hide_from_recents(st.effective_config.hide_from_recents);
@@ -1696,6 +1697,20 @@ pub fn wire_callbacks(
             if let Some(w) = weak.upgrade() {
                 mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
                     cfg.bypass_lan = enabled;
+                });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_allow_bypass(move |enabled| {
+            if let Some(w) = weak.upgrade() {
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.allow_bypass = enabled;
                 });
             }
         });

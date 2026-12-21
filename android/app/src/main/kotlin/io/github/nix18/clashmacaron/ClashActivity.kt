@@ -349,6 +349,7 @@ class ClashActivity : NativeActivity() {
         perAppPackagesCsv: String,
         ipv6: Boolean,
         bypassLan: Boolean,
+        allowBypass: Boolean,
         mixedPort: Int,
     ): Boolean {
         val existing = VpnIpc.readState(this)
@@ -363,6 +364,7 @@ class ClashActivity : NativeActivity() {
             perAppPackagesCsv = perAppPackagesCsv,
             ipv6 = ipv6,
             bypassLan = bypassLan,
+            allowBypass = allowBypass,
             mixedPort = mixedPort,
             mode = existing.mode,
         )
