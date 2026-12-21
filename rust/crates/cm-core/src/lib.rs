@@ -33,6 +33,6 @@ pub use route_preview::{evaluate_route_preview, resolve_outbound_chain, RoutePre
 pub use security::{compute_file_sha256_hex, parse_sha256_sidecar, verify_triple_sha256};
 pub use updater::{
     check_latest_release, detect_target_abi, download_and_verify_apk, is_newer_version,
-    parse_semver_triplet, parse_sha256sums_for_asset, ReleaseUpdateInfo, APP_CURRENT_VERSION,
-    RELEASES_LATEST_URL,
+    is_same_version, parse_semver_triplet, parse_sha256sums_for_asset, ReleaseUpdateInfo,
+    APP_CURRENT_VERSION, RELEASES_LATEST_URL,
 };

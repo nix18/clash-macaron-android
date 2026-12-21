@@ -369,6 +369,7 @@ pub enum CoreCommand {
     CheckAppUpdate {
         manual: bool,
     },
+    IgnoreUpdateVersion(String),
     DownloadAndInstallUpdate,
     RefreshAll,
     DismissNotice,

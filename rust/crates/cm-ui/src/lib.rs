@@ -126,6 +126,10 @@ impl MobileUiHandle {
         )
     }
 
+    pub fn open_settings_tab(&self) {
+        self.window.set_active_tab(3);
+    }
+
     /// Evicts heavy Slint `VecModel`s when backgrounded or under memory trim pressure.
     /// Re-populated automatically on the next `sync_from_snapshot()` / `restore_after_resume()`.
     pub fn evict_background_caches(&self) {

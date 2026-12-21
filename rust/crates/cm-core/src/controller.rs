@@ -42,6 +42,10 @@ pub trait VpnBackend: Send + Sync + 'static {
     fn auto_update_enabled(&self) -> bool {
         true
     }
+
+    fn show_update_notification(&self, _version: &str, _size_text: &str) {}
+
+    fn cancel_update_notification(&self) {}
 }
 
 pub(crate) struct SharedState {
@@ -63,6 +67,7 @@ pub(crate) struct SharedState {
     pub(crate) using_cm_stats: AtomicBool,
     pub(crate) diagnostics_open: AtomicBool,
     pub(crate) diagnostics_wake: Notify,
+    pub(crate) update_schedule_wake: Notify,
     pub(crate) active_conn_count: AtomicUsize,
     pub(crate) single_probe_sem: Arc<Semaphore>,
     pub(crate) live_client: RwLock<Option<MihomoClient>>,
@@ -585,6 +590,7 @@ impl CoreController {
             using_cm_stats: AtomicBool::new(false),
             diagnostics_open: AtomicBool::new(false),
             diagnostics_wake: Notify::new(),
+            update_schedule_wake: Notify::new(),
             active_conn_count: AtomicUsize::new(0),
             single_probe_sem: Arc::new(Semaphore::new(16)),
             live_client: RwLock::new(None),
@@ -1186,18 +1192,36 @@ async fn run_startup_auto_update_check(
         _ = tokio::time::sleep(Duration::from_secs(4)) => {}
         _ = stop_rx.changed() => return,
     }
-    if *stop_rx.borrow() {
-        return;
+    loop {
+        if *stop_rx.borrow() {
+            return;
+        }
+        let interval_hours = shared
+            .snapshot
+            .read()
+            .app_config
+            .effective_update_check_interval_hours();
+        if interval_hours == 0 {
+            tokio::select! {
+                _ = shared.update_schedule_wake.notified() => continue,
+                _ = stop_rx.changed() => return,
+            }
+        }
+        let interval_secs = u64::from(interval_hours).saturating_mul(3600);
+        let now = profile::now_unix_secs();
+        let last_check = dirs::load_last_update_check_secs(&shared.data_dir);
+        let wait_secs = if last_check > 0 && now.saturating_sub(last_check) < interval_secs {
+            interval_secs.saturating_sub(now.saturating_sub(last_check))
+        } else {
+            let _ = cmd_tx.send(CoreCommand::CheckAppUpdate { manual: false });
+            interval_secs
+        };
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(wait_secs.max(60))) => {}
+            _ = shared.update_schedule_wake.notified() => {}
+            _ = stop_rx.changed() => return,
+        }
     }
-    if !shared.snapshot.read().app_config.auto_check_update {
-        return;
-    }
-    let now = profile::now_unix_secs();
-    let last_check = dirs::load_last_update_check_secs(&shared.data_dir);
-    if last_check > 0 && now.saturating_sub(last_check) < crate::updater::AUTO_CHECK_INTERVAL_SECS {
-        return;
-    }
-    let _ = cmd_tx.send(CoreCommand::CheckAppUpdate { manual: false });
 }
 
 async fn run_command_loop(
@@ -1266,6 +1290,9 @@ async fn run_command_loop(
             }
             CoreCommand::CheckAppUpdate { manual } => {
                 controller_ops::spawn_check_app_update(Arc::clone(&shared), manual, &handle);
+            }
+            CoreCommand::IgnoreUpdateVersion(version) => {
+                controller_ops::handle_ignore_update_version(&shared, &version);
             }
             CoreCommand::DownloadAndInstallUpdate => {
                 controller_ops::spawn_download_and_install_update(Arc::clone(&shared), &handle);

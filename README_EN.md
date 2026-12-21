@@ -59,7 +59,7 @@ Supports Light and Dark themes (system-following or manual) and Simplified Chine
 | **Live-Speed Notification** | Persistent notification displays real-time up/down speed and provides quick **Rule / Global / Direct** mode switches and Disconnect |
 | **Profile Import & Interop** | Supports `clash://` / `mihomo://` deep links (rejecting `install-plugin` and non-`http(s)` URLs), clipboard paste, Android SAF local YAML picker, Base64/URI subscription parsing, and YAML compatibility with [Clash Macaron Desktop](https://github.com/nix18/clash-macaron) |
 | **Per-App Proxy & Persistence** | All / Allowlist / Disallowlist modes with one-tap presets (always excludes itself to prevent loops), configurable Allow Apps to Bypass VPN (default off so Google Play / FCM push stays inside the VPN tunnel), optional Hide-from-Recents while connected, Battery Optimization status & Always-On VPN shortcut, Quick Settings Tile, and opt-in Boot Auto-Start |
-| **In-App Updater** | Automatic or manual GitHub Releases check, streaming download, `SHA256SUMS.txt` verification, and in-place `FileProvider` APK install with a persistent release signing key |
+| **In-App Updater** | Configurable auto-check interval (`6 / 12 (default) / 24` hours or Never) plus manual GitHub Releases check, system notification for new releases with Ignore This Version, streaming download, `SHA256SUMS.txt` verification, and in-place `FileProvider` APK install with a persistent release signing key |
 | **Android 15+ 16KB ELF** | Links both `libclash_macaron.so` and `libclash.so` with `-Wl,-z,max-page-size=16384`, verified via `llvm-readelf` in CI |
 
 ---

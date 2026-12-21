@@ -3,6 +3,9 @@ package io.github.nix18.clashmacaron
 import android.Manifest
 import android.app.ActivityManager
 import android.app.NativeActivity
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -28,6 +31,7 @@ import android.provider.Settings
 import android.util.Log
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -117,12 +121,14 @@ class ClashActivity : NativeActivity() {
         requestNotificationPermissionIfNeeded()
         syncVpnStateToNative()
         handleDeepLinkIntent(intent)
+        handleOpenUpdateIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         handleDeepLinkIntent(intent)
+        handleOpenUpdateIntent(intent)
     }
 
     override fun onResume() {
@@ -786,6 +792,87 @@ class ClashActivity : NativeActivity() {
                 state.mode,
                 startedAtMs,
             )
+        }
+    }
+
+    fun showUpdateNotification(version: String, sizeText: String) {
+        val cleanVer = version.trim()
+        if (cleanVer.isEmpty()) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        try {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val channel = NotificationChannel(
+                UpdateActionReceiver.UPDATE_CHANNEL_ID,
+                getString(R.string.update_channel_name),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = getString(R.string.update_channel_desc)
+            }
+            nm.createNotificationChannel(channel)
+
+            val openIntent = Intent(this, ClashActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(UpdateActionReceiver.EXTRA_OPEN_UPDATE_SETTINGS, true)
+            }
+            val openPending = PendingIntent.getActivity(
+                this,
+                UpdateActionReceiver.NOTIF_ID_UPDATE,
+                openIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
+            val ignoreIntent = Intent(this, UpdateActionReceiver::class.java).apply {
+                action = UpdateActionReceiver.ACTION_IGNORE_UPDATE
+                putExtra(UpdateActionReceiver.EXTRA_VERSION, cleanVer)
+            }
+            val ignorePending = PendingIntent.getBroadcast(
+                this,
+                UpdateActionReceiver.NOTIF_ID_UPDATE + 1,
+                ignoreIntent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+
+            val bodyText = if (sizeText.isNotBlank()) {
+                getString(R.string.update_notif_body_size_fmt, cleanVer, sizeText)
+            } else {
+                getString(R.string.update_notif_body_fmt, cleanVer)
+            }
+
+            val notification = NotificationCompat.Builder(this, UpdateActionReceiver.UPDATE_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_tile_cat)
+                .setContentTitle(getString(R.string.update_notif_title))
+                .setContentText(bodyText)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(openPending)
+                .addAction(0, getString(R.string.update_action_view), openPending)
+                .addAction(0, getString(R.string.update_action_ignore), ignorePending)
+                .build()
+
+            nm.notify(UpdateActionReceiver.NOTIF_ID_UPDATE, notification)
+        } catch (t: Throwable) {
+            Log.w(TAG, "showUpdateNotification($cleanVer) failed", t)
+        }
+    }
+
+    fun cancelUpdateNotification() {
+        try {
+            val nm = getSystemService(NotificationManager::class.java)
+            nm?.cancel(UpdateActionReceiver.NOTIF_ID_UPDATE)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleOpenUpdateIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(UpdateActionReceiver.EXTRA_OPEN_UPDATE_SETTINGS, false) == true) {
+            intent.removeExtra(UpdateActionReceiver.EXTRA_OPEN_UPDATE_SETTINGS)
+            safeNativeCall { NativeBridge.nativeOnOpenUpdateSettings() }
         }
     }
 

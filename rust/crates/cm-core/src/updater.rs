@@ -13,7 +13,22 @@ pub const APP_CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES_LATEST_URL: &str =
     "https://api.github.com/repos/nix18/clash-macaron-android/releases/latest";
 pub const MAX_APK_DOWNLOAD_BYTES: u64 = 200 * 1024 * 1024; // 200 MiB safety cap
-pub const AUTO_CHECK_INTERVAL_SECS: u64 = 6 * 3600; // 6 hours
+pub const AUTO_CHECK_INTERVAL_SECS: u64 = 12 * 3600; // 12 hours default
+
+/// Returns `true` when two version strings represent the same release version.
+pub fn is_same_version(a: &str, b: &str) -> bool {
+    let ta = a.trim();
+    let tb = b.trim();
+    if ta.is_empty() || tb.is_empty() {
+        return false;
+    }
+    match (parse_semver_triplet(ta), parse_semver_triplet(tb)) {
+        (Some(va), Some(vb)) => va == vb,
+        _ => ta
+            .trim_start_matches(['v', 'V'])
+            .eq_ignore_ascii_case(tb.trim_start_matches(['v', 'V'])),
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseUpdateInfo {

@@ -59,7 +59,7 @@
 | **通知バー速度表示** | ステータスバー通知に上下通信速度と現在ノードを表示し、通知上から **ルール / グローバル / ダイレクト** 切替と切断が可能 |
 | **プロファイル取込と互換性** | `clash://`・`mihomo://` ディープリンク（`install-plugin`・非 `http(s)` を拒否）、クリップボード貼付、Android SAF YAML 選択、Base64 / 共有 URI 解析に対応。デスクトップ版 [Clash Macaron](https://github.com/nix18/clash-macaron) と YAML 互換 |
 | **アプリ別プロキシ＆常駐対策** | 全体 / 許可 / 除外（ワンタッププリセット・自アプリ自動除外）、VPN バイパス許可切替（既定オフ：Google Play / FCM 通知を VPN 経由に固定）、接続中の履歴カード非表示、バッテリー最適化除外・常時接続 VPN 設定への導線、クイック設定タイル、任意有効化の起動時自動接続 |
-| **アプリ内アップデート** | GitHub Releases の自動・手動チェック、`SHA256SUMS.txt` 検証、`FileProvider` による固定署名上書き更新に対応 |
+| **アプリ内アップデート** | `6 / 12（既定）/ 24` 時間ごとの自動確認（停止可）および手動確認に対応。新バージョン検出時は通知を表示し、該当バージョンのスキップ、`SHA256SUMS.txt` 検証、`FileProvider` による固定署名上書き更新に対応 |
 | **Android 15+ 16KB ELF** | `libclash_macaron.so`・`libclash.so` とも `-Wl,-z,max-page-size=16384` でリンクし、CI で `llvm-readelf` 検証 |
 
 ---

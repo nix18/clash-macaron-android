@@ -34,6 +34,12 @@ object NativeBridge {
     external fun nativeOnLifecyclePause(paused: Boolean)
 
     @JvmStatic
+    external fun nativeOnIgnoreUpdateVersion(version: String)
+
+    @JvmStatic
+    external fun nativeOnOpenUpdateSettings()
+
+    @JvmStatic
     external fun nativeOnTrimMemory(level: Int)
 
     @JvmStatic

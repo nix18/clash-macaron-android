@@ -13,4 +13,11 @@
     <string name="vpn_notif_title_fmt">Clash Macaron · %1$s</string>
     <string name="vpn_notif_speed_fmt">↓ %1$s   ↑ %2$s</string>
     <string name="vpn_notif_total_fmt">↓ %1$s · ↑ %2$s</string>
+    <string name="update_channel_name">版本更新</string>
+    <string name="update_channel_desc">检测到新版本时的系统通知</string>
+    <string name="update_notif_title">发现新版本</string>
+    <string name="update_notif_body_fmt">Clash Macaron Android %1$s 可用</string>
+    <string name="update_notif_body_size_fmt">Clash Macaron Android %1$s 可用（%2$s）</string>
+    <string name="update_action_view">查看更新</string>
+    <string name="update_action_ignore">忽略此版本</string>
 </resources>

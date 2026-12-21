@@ -59,7 +59,7 @@
 | **通知栏实速与快捷切换** | 状态栏常驻通知显示实时上下行速率与当前节点，支持直接切换 **规则 / 全局 / 直连** 与断开连接 |
 | **多方式配置导入** | 支持 `clash://` / `mihomo://` 深度链接（拒绝 `install-plugin` 与非 `http(s)` 地址）、剪贴板粘贴、Android SAF 本地 YAML 选择及 Base64 / 节点 URI 自动解析，YAML 字段与桌面版 [Clash Macaron](https://github.com/nix18/clash-macaron) 兼容 |
 | **分应用与后台保活** | 支持分应用代理（全部 / 仅代理选中 / 绕过选中，含一键预设且自动排除自身防回环）、可配置的「允许应用绕过 VPN」（默认关闭，确保 Google Play / FCM 推送走 VPN 隧道）、连接期间自动隐藏最近任务卡片、电池优化白名单与系统始终开启 VPN 跳转、快捷设置磁贴与可选开机自启 |
-| **应用内更新** | 支持自动或手动检查 GitHub Releases 更新，下载后校验 `SHA256SUMS.txt` 并调用 `FileProvider` 覆盖安装（使用固定发布密钥签名） |
+| **应用内更新** | 支持每 `6 / 12（默认）/ 24` 小时自动检查更新（可选永不检查）或手动检查 GitHub Releases，发现新版本时弹出系统通知并支持忽略当前版本；下载后校验 `SHA256SUMS.txt` 并调用 `FileProvider` 覆盖安装（使用固定发布密钥签名） |
 | **Android 15+ 16KB 页对齐** | `libclash_macaron.so` 与 `libclash.so` 均启用 `-Wl,-z,max-page-size=16384`，构建后通过 `llvm-readelf` 校验 |
 
 ---

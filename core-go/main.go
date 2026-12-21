@@ -10,6 +10,7 @@ import "C"
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -28,6 +29,7 @@ import (
 
 	"github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/mihomo/component/process"
+	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/dns"
@@ -68,6 +70,77 @@ var (
 func init() {
 	coreStatsProvider = collectMihomoCoreStats
 	proxyAddrsProvider = collectMihomoProxyAddrs
+	patchConfigsProvider = applyMihomoConfigPatch
+}
+
+func applyMihomoConfigPatch(body []byte) (int, []byte) {
+	var patch struct {
+		Mode        *string `json:"mode"`
+		LogLevel    *string `json:"log-level"`
+		AllowLan    *bool   `json:"allow-lan"`
+		BindAddress *string `json:"bind-address"`
+		MixedPort   *int    `json:"mixed-port"`
+		IPv6        *bool   `json:"ipv6"`
+	}
+	if len(body) == 0 {
+		return 204, nil
+	}
+	if err := json.Unmarshal(body, &patch); err != nil {
+		return 400, []byte(`{"message":"Body invalid"}`)
+	}
+	var parsedMode *tunnel.TunnelMode
+	if patch.Mode != nil {
+		raw := strings.ToLower(strings.TrimSpace(*patch.Mode))
+		mode, ok := tunnel.ModeMapping[raw]
+		if !ok {
+			return 400, []byte(`{"message":"Invalid mode"}`)
+		}
+		parsedMode = &mode
+	}
+	var parsedLevel *mlog.LogLevel
+	if patch.LogLevel != nil {
+		var lvl mlog.LogLevel
+		switch strings.ToLower(strings.TrimSpace(*patch.LogLevel)) {
+		case "debug":
+			lvl = mlog.DEBUG
+		case "info":
+			lvl = mlog.INFO
+		case "warning", "warn":
+			lvl = mlog.WARNING
+		case "error", "err":
+			lvl = mlog.ERROR
+		case "silent":
+			lvl = mlog.SILENT
+		default:
+			return 400, []byte(`{"message":"Invalid log-level"}`)
+		}
+		parsedLevel = &lvl
+	}
+	if parsedMode != nil {
+		tunnel.SetMode(*parsedMode)
+		globalLogRing.Push("info", fmt.Sprintf("Outbound mode switched to %s", parsedMode.String()))
+	}
+	if parsedLevel != nil {
+		mlog.SetLevel(*parsedLevel)
+	}
+	if patch.AllowLan != nil {
+		listener.SetAllowLan(*patch.AllowLan)
+	}
+	if patch.BindAddress != nil {
+		listener.SetBindAddress(*patch.BindAddress)
+	}
+	if patch.MixedPort != nil && *patch.MixedPort > 0 && *patch.MixedPort <= 65535 {
+		listener.ReCreateMixed(*patch.MixedPort, tunnel.Tunnel)
+	} else if patch.AllowLan != nil || patch.BindAddress != nil {
+		ports := listener.GetPorts()
+		if ports.MixedPort > 0 {
+			listener.ReCreateMixed(ports.MixedPort, tunnel.Tunnel)
+		}
+	}
+	if patch.IPv6 != nil {
+		resolver.DisableIPv6 = !*patch.IPv6
+	}
+	return 204, nil
 }
 
 func collectMihomoCoreStats() coreStatsSnapshot {

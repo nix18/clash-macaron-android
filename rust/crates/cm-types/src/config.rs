@@ -315,6 +315,32 @@ const fn default_delay_test_concurrency() -> u16 {
     8
 }
 
+pub const DEFAULT_UPDATE_CHECK_INTERVAL_HOURS: u32 = 12;
+
+fn default_update_check_interval_hours() -> u32 {
+    DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
+}
+
+fn deserialize_update_check_interval_hours<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    let val = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+    let Some(v) = val else {
+        return Ok(DEFAULT_UPDATE_CHECK_INTERVAL_HOURS);
+    };
+    Ok(value_to_u64_lossy(&v)
+        .map(|n| n.min(24 * 30) as u32)
+        .unwrap_or(DEFAULT_UPDATE_CHECK_INTERVAL_HOURS))
+}
+
+fn deserialize_trimmed_string<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default())
+}
+
 fn default_log_level() -> String {
     "info".to_string()
 }
@@ -414,6 +440,13 @@ pub struct AppConfig {
     #[serde(default = "default_true", deserialize_with = "deserialize_null_true")]
     pub auto_check_update: bool,
     #[serde(
+        default = "default_update_check_interval_hours",
+        deserialize_with = "deserialize_update_check_interval_hours"
+    )]
+    pub update_check_interval_hours: u32,
+    #[serde(default, deserialize_with = "deserialize_trimmed_string")]
+    pub ignored_update_version: String,
+    #[serde(
         default = "default_mixed_port",
         deserialize_with = "deserialize_mixed_port"
     )]
@@ -457,6 +490,8 @@ impl Default for AppConfig {
             auto_connect_on_boot: false,
             hide_from_recents: true,
             auto_check_update: true,
+            update_check_interval_hours: DEFAULT_UPDATE_CHECK_INTERVAL_HOURS,
+            ignored_update_version: String::new(),
             mixed_port: default_mixed_port(),
             allow_lan: false,
             delay_test_url: default_delay_test_url(),
@@ -464,6 +499,17 @@ impl Default for AppConfig {
             delay_test_method: DelayTestMethod::UrlTest,
             delay_test_concurrency: default_delay_test_concurrency(),
             extra: BTreeMap::new(),
+        }
+    }
+}
+
+impl AppConfig {
+    /// Returns the effective automatic update check interval in hours (`0` = never check).
+    pub fn effective_update_check_interval_hours(&self) -> u32 {
+        if !self.auto_check_update || self.update_check_interval_hours == 0 {
+            0
+        } else {
+            self.update_check_interval_hours
         }
     }
 }

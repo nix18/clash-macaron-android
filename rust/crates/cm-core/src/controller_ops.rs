@@ -756,8 +756,15 @@ pub(crate) async fn handle_update_app_config(shared: &SharedState, mut cfg: AppC
         mcfg.ipv6 = cfg.ipv6;
         let _ = dirs::save_mihomo_config(&shared.data_dir, &mcfg);
     }
+    let schedule_changed = {
+        let prev = &shared.snapshot.read().app_config;
+        prev.effective_update_check_interval_hours() != cfg.effective_update_check_interval_hours()
+    };
     shared.snapshot.write().app_config = cfg.clone();
     shared.notify_ui();
+    if schedule_changed {
+        shared.update_schedule_wake.notify_one();
+    }
 
     if let Some(client) = shared.live_client() {
         let patch = serde_json::json!({
@@ -824,7 +831,19 @@ pub(crate) fn spawn_check_app_update(
 
         match result {
             Ok(info) => {
+                let ignored_in_cfg = shared
+                    .snapshot
+                    .read()
+                    .app_config
+                    .ignored_update_version
+                    .clone();
+                let ignored_in_file = dirs::load_ignored_update_version(&shared.data_dir);
+                let is_ignored =
+                    crate::updater::is_same_version(&info.latest_version, &ignored_in_cfg)
+                        || crate::updater::is_same_version(&info.latest_version, &ignored_in_file);
                 let mut notice: Option<(NoticeTone, String, u32)> = None;
+                let mut notify_os: Option<(String, String)> = None;
+                let mut cancel_os = false;
                 {
                     let mut snap = shared.snapshot.write();
                     snap.update_state.current_version = info.current_version.clone();
@@ -838,8 +857,19 @@ pub(crate) fn spawn_check_app_update(
                     snap.update_state.downloaded_apk_path = None;
                     snap.update_state.error_message.clear();
 
-                    if info.is_newer {
+                    if info.is_newer && !manual && is_ignored {
+                        snap.update_state.status = cm_types::UpdateStatus::Idle;
+                        cancel_os = true;
+                    } else if info.is_newer {
                         snap.update_state.status = cm_types::UpdateStatus::Available;
+                        let size_text = if info.asset_size_bytes > 0 {
+                            format!("{:.1} MB", info.asset_size_bytes as f64 / (1024.0 * 1024.0))
+                        } else {
+                            String::new()
+                        };
+                        if !manual || !is_ignored {
+                            notify_os = Some((info.latest_version.clone(), size_text));
+                        }
                         notice = Some((
                             NoticeTone::Info,
                             format!(
@@ -850,6 +880,7 @@ pub(crate) fn spawn_check_app_update(
                         ));
                     } else {
                         snap.update_state.status = cm_types::UpdateStatus::UpToDate;
+                        cancel_os = true;
                         if manual {
                             notice = Some((
                                 NoticeTone::Success,
@@ -857,6 +888,13 @@ pub(crate) fn spawn_check_app_update(
                                 4,
                             ));
                         }
+                    }
+                }
+                if let Some(ref backend) = shared.backend {
+                    if let Some((ver, size_text)) = notify_os {
+                        backend.show_update_notification(&ver, &size_text);
+                    } else if cancel_os {
+                        backend.cancel_update_notification();
                     }
                 }
                 if let Some((tone, msg, secs)) = notice {
@@ -882,6 +920,44 @@ pub(crate) fn spawn_check_app_update(
 
         shared.update_busy.store(false, Ordering::Release);
     });
+}
+
+pub(crate) fn handle_ignore_update_version(shared: &SharedState, version: &str) {
+    let target = {
+        let trimmed = version.trim();
+        if !trimmed.is_empty() {
+            trimmed.to_string()
+        } else {
+            shared.snapshot.read().update_state.latest_version.clone()
+        }
+    };
+    let clean = target.trim().to_string();
+    if clean.is_empty() {
+        return;
+    }
+    let _ = dirs::save_ignored_update_version(&shared.data_dir, &clean);
+    let mut cancelled_current = false;
+    {
+        let mut cfg = shared.snapshot.read().app_config.clone();
+        cfg.ignored_update_version = clean.clone();
+        let _ = dirs::save_app_config(&shared.data_dir, &cfg);
+        let mut snap = shared.snapshot.write();
+        snap.app_config = cfg;
+        if snap.update_state.latest_version.trim().is_empty()
+            || crate::updater::is_same_version(&snap.update_state.latest_version, &clean)
+        {
+            if snap.update_state.status == cm_types::UpdateStatus::Available {
+                snap.update_state.status = cm_types::UpdateStatus::Idle;
+            }
+            cancelled_current = true;
+        }
+    }
+    if cancelled_current {
+        if let Some(ref backend) = shared.backend {
+            backend.cancel_update_notification();
+        }
+    }
+    shared.notify_ui();
 }
 
 pub(crate) fn spawn_download_and_install_update(

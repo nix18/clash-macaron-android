@@ -725,6 +725,87 @@ func TestAuthUdsGateway(t *testing.T) {
 			t.Fatalf("unexpected /cm-proxy-addrs payload: %+v", addrs)
 		}
 	})
+
+	t.Run("patch_configs_intercepted_in_gateway", func(t *testing.T) {
+		var seenBody string
+		prev := patchConfigsProvider
+		patchConfigsProvider = func(body []byte) (int, []byte) {
+			seenBody = string(body)
+			if strings.Contains(seenBody, "bad") {
+				return 400, []byte(`{"message":"Invalid mode"}`)
+			}
+			return 204, nil
+		}
+		t.Cleanup(func() { patchConfigsProvider = prev })
+
+		// Unauthenticated PATCH /configs must still be rejected with 401.
+		reqUnauth, _ := http.NewRequest(http.MethodPatch, "http://localhost/configs", strings.NewReader(`{"mode":"global"}`))
+		respUnauth, err := newClient().Do(reqUnauth)
+		if err != nil {
+			t.Fatalf("unauth PATCH /configs failed: %v", err)
+		}
+		respUnauth.Body.Close()
+		if respUnauth.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("expected 401 for unauth PATCH /configs, got %d", respUnauth.StatusCode)
+		}
+
+		// Valid authenticated PATCH /configs returns 204 and forwards exact JSON body.
+		reqOk, _ := http.NewRequest(http.MethodPatch, "http://localhost/configs", strings.NewReader(`{"mode":"global"}`))
+		reqOk.Header.Set("Authorization", "Bearer "+testSecret)
+		reqOk.Header.Set("Content-Type", "application/json")
+		respOk, err := newClient().Do(reqOk)
+		if err != nil {
+			t.Fatalf("auth PATCH /configs failed: %v", err)
+		}
+		respOk.Body.Close()
+		if respOk.StatusCode != http.StatusNoContent {
+			t.Fatalf("expected 204 for PATCH /configs, got %d", respOk.StatusCode)
+		}
+		if seenBody != `{"mode":"global"}` {
+			t.Fatalf("unexpected PATCH /configs body: %q", seenBody)
+		}
+
+		// Invalid mode returns 400.
+		reqBad, _ := http.NewRequest(http.MethodPatch, "http://localhost/configs", strings.NewReader(`{"mode":"bad"}`))
+		reqBad.Header.Set("Authorization", "Bearer "+testSecret)
+		respBad, err := newClient().Do(reqBad)
+		if err != nil {
+			t.Fatalf("bad PATCH /configs failed: %v", err)
+		}
+		respBad.Body.Close()
+		if respBad.StatusCode != http.StatusBadRequest {
+			t.Fatalf("expected 400 for invalid PATCH /configs, got %d", respBad.StatusCode)
+		}
+
+		// Oversized PATCH /configs (> 64 KiB) returns well-formed JSON 413.
+		oversized := strings.Repeat("a", udsMaxPatchBodyBytes+1)
+		reqBig, _ := http.NewRequest(http.MethodPatch, "http://localhost/configs", strings.NewReader(oversized))
+		reqBig.Header.Set("Authorization", "Bearer "+testSecret)
+		respBig, err := newClient().Do(reqBig)
+		if err != nil {
+			t.Fatalf("oversized PATCH /configs failed: %v", err)
+		}
+		bigBody, _ := io.ReadAll(respBig.Body)
+		respBig.Body.Close()
+		if respBig.StatusCode != http.StatusRequestEntityTooLarge {
+			t.Fatalf("expected 413 for oversized PATCH /configs, got %d", respBig.StatusCode)
+		}
+		if string(bigBody) != `{"message":"Payload too large"}` {
+			t.Fatalf("unexpected 413 body: %q", string(bigBody))
+		}
+
+		// Empty body returns 204.
+		reqEmpty, _ := http.NewRequest(http.MethodPatch, "http://localhost/configs", nil)
+		reqEmpty.Header.Set("Authorization", "Bearer "+testSecret)
+		respEmpty, err := newClient().Do(reqEmpty)
+		if err != nil {
+			t.Fatalf("empty PATCH /configs failed: %v", err)
+		}
+		respEmpty.Body.Close()
+		if respEmpty.StatusCode != http.StatusNoContent {
+			t.Fatalf("expected 204 for empty PATCH /configs, got %d", respEmpty.StatusCode)
+		}
+	})
 }
 
 func TestLogRingBufferCircularWraparound(t *testing.T) {

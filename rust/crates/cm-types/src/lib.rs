@@ -5,6 +5,7 @@ pub mod snapshot;
 pub use config::{
     AppConfig, AppLanguage, AppTheme, ControledMihomoConfig, DelayTestMethod, OutboundMode,
     PerAppProxyMode, ProfileConfig, ProfileItem, SubscriptionUserInfo, DEFAULT_DELAY_TEST_URL,
+    DEFAULT_UPDATE_CHECK_INTERVAL_HOURS,
 };
 pub use palette::{wcag_contrast_ratio, MacaronAccent, MacaronColor, MacaronPalette};
 pub use snapshot::{
@@ -146,6 +147,9 @@ customNested:
         assert_eq!(cfg.per_app_packages.len(), 2);
         assert!(!cfg.bypass_lan);
         assert!(!cfg.allow_bypass);
+        assert_eq!(cfg.update_check_interval_hours, 12);
+        assert_eq!(cfg.effective_update_check_interval_hours(), 12);
+        assert!(cfg.ignored_update_version.is_empty());
         assert!(cfg.ipv6);
         assert!(cfg.auto_connect_on_boot);
         assert_eq!(cfg.mixed_port, 7899);

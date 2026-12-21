@@ -13,4 +13,11 @@
     <string name="vpn_notif_title_fmt">Clash Macaron · %1$s</string>
     <string name="vpn_notif_speed_fmt">↓ %1$s   ↑ %2$s</string>
     <string name="vpn_notif_total_fmt">↓ %1$s · ↑ %2$s</string>
+    <string name="update_channel_name">アプリの更新</string>
+    <string name="update_channel_desc">新しいバージョンが見つかった際の通知</string>
+    <string name="update_notif_title">新しいバージョンがあります</string>
+    <string name="update_notif_body_fmt">Clash Macaron Android %1$s が利用可能です</string>
+    <string name="update_notif_body_size_fmt">Clash Macaron Android %1$s が利用可能です（%2$s）</string>
+    <string name="update_action_view">確認</string>
+    <string name="update_action_ignore">スキップ</string>
 </resources>

@@ -593,6 +593,90 @@ rules:
             .delay_test_concurrency,
         16
     );
+
+    // Auto-check update interval selector (default 12h, switch to Never=0, back to 12h)
+    // Expand viewport temporarily so bottom Settings card inside Flickable is unclipped for a11y lookup.
+    win.window()
+        .set_size(slint::LogicalSize::new(390.0, 2400.0));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(win.get_update_check_interval_hours(), 12);
+    find_by_label("update-interval-0").invoke_accessible_default_action();
+    assert_eq!(win.get_update_check_interval_hours(), 0);
+    for _ in 0..40 {
+        if !controller.snapshot_clone().app_config.auto_check_update
+            && controller
+                .snapshot_clone()
+                .app_config
+                .update_check_interval_hours
+                == 0
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!controller.snapshot_clone().app_config.auto_check_update);
+    assert_eq!(
+        controller
+            .snapshot_clone()
+            .app_config
+            .update_check_interval_hours,
+        0
+    );
+    find_by_label("update-interval-12").invoke_accessible_default_action();
+    assert_eq!(win.get_update_check_interval_hours(), 12);
+    for _ in 0..40 {
+        if controller.snapshot_clone().app_config.auto_check_update
+            && controller
+                .snapshot_clone()
+                .app_config
+                .update_check_interval_hours
+                == 12
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(controller.snapshot_clone().app_config.auto_check_update);
+    assert_eq!(
+        controller
+            .snapshot_clone()
+            .app_config
+            .update_check_interval_hours,
+        12
+    );
+
+    // Ignore available update clears status and persists ignored_update_version
+    {
+        let snap_arc = controller.snapshot();
+        let mut snap = snap_arc.write();
+        snap.update_state.status = cm_types::UpdateStatus::Available;
+        snap.update_state.latest_version = "v9.9.9".to_string();
+    }
+    ui.sync_from_snapshot();
+    assert_eq!(win.get_update_status(), 2);
+    find_by_label("btn-ignore-update").invoke_accessible_default_action();
+    for _ in 0..40 {
+        if controller
+            .snapshot_clone()
+            .app_config
+            .ignored_update_version
+            == "v9.9.9"
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        controller
+            .snapshot_clone()
+            .app_config
+            .ignored_update_version,
+        "v9.9.9"
+    );
+    ui.sync_from_snapshot();
+    assert_eq!(win.get_update_status(), 0);
+    win.window().set_size(slint::LogicalSize::new(390.0, 844.0));
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
     let persisted_cfg =
         cm_core::dirs::load_or_init_app_config(&data_dir).expect("reload persisted config.yaml");
     assert_eq!(persisted_cfg.delay_test_method, DelayTestMethod::UrlTest);

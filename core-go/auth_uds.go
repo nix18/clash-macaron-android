@@ -28,8 +28,10 @@ const (
 	udsCopyBufSize             = 8192
 	udsMaxHeaderLines          = 256
 	udsMaxHeaderBytes          = 64 * 1024
+	udsMaxPatchBodyBytes       = 64 * 1024
 	udsUnauthorizedResponse    = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 26\r\nConnection: close\r\n\r\n{\"message\":\"Unauthorized\"}"
 	udsBadRequestResponse      = "HTTP/1.1 400 Bad Request\r\nContent-Length: 25\r\nConnection: close\r\n\r\n{\"message\":\"Bad Request\"}"
+	udsPayloadTooLargeResponse = "HTTP/1.1 413 Payload Too Large\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"message\":\"Payload too large\"}"
 	udsHeadersTooLargeResponse = "HTTP/1.1 431 Request Header Fields Too Large\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"message\":\"Headers too large\"}"
 	udsBadGatewayResponse      = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 25\r\nConnection: close\r\n\r\n{\"message\":\"Bad Gateway\"}"
 )
@@ -58,8 +60,9 @@ var (
 	}
 
 	// Hooks wired by main.go on Android builds (overridable in unit tests).
-	coreStatsProvider  func() coreStatsSnapshot
-	proxyAddrsProvider func() map[string]string
+	coreStatsProvider    func() coreStatsSnapshot
+	proxyAddrsProvider   func() map[string]string
+	patchConfigsProvider func(body []byte) (int, []byte)
 )
 
 // authUdsGateway exposes an authenticated, 0600-permissioned Unix Domain Socket
@@ -321,6 +324,9 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 	var authHeaders []string
 	hasUpgradeHeader := false
 	hasConnectionUpgrade := false
+	hasContentLength := false
+	contentLength := int64(-1)
+	hasTransferEncoding := false
 	headerBytes := n
 
 	for {
@@ -359,6 +365,22 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 				if hasConnectionToken(val, "upgrade") {
 					hasConnectionUpgrade = true
 				}
+			case strings.EqualFold(name, "Content-Length"):
+				cl, parseErr := strconv.ParseInt(val, 10, 64)
+				if parseErr != nil || cl < 0 {
+					_, _ = io.WriteString(clientConn, udsBadRequestResponse)
+					return
+				}
+				if hasContentLength && cl != contentLength {
+					_, _ = io.WriteString(clientConn, udsBadRequestResponse)
+					return
+				}
+				hasContentLength = true
+				contentLength = cl
+			case strings.EqualFold(name, "Transfer-Encoding"):
+				if val != "" {
+					hasTransferEncoding = true
+				}
 			}
 		}
 	}
@@ -385,6 +407,32 @@ func (g *authUdsGateway) handleConn(clientConn net.Conn) {
 			return
 		case "/cm-proxy-addrs":
 			writeUdsJSONResponse(clientConn, marshalProxyAddrsJSON())
+			return
+		}
+	}
+	// Mihomo compiled with the `cmfa` tag enables embedMode, which removes PATCH /configs
+	// from its inner router and responds 405 Method Not Allowed. Handle safe runtime patches
+	// directly in the authenticated gateway.
+	if parts[0] == "PATCH" && reqPath == "/configs" {
+		if provider := patchConfigsProvider; provider != nil {
+			if hasTransferEncoding {
+				_, _ = io.WriteString(clientConn, udsBadRequestResponse)
+				return
+			}
+			if contentLength > udsMaxPatchBodyBytes {
+				_, _ = io.WriteString(clientConn, udsPayloadTooLargeResponse)
+				return
+			}
+			var body []byte
+			if contentLength > 0 {
+				body = make([]byte, contentLength)
+				if _, err := io.ReadFull(br, body); err != nil {
+					_, _ = io.WriteString(clientConn, udsBadRequestResponse)
+					return
+				}
+			}
+			statusCode, respBody := provider(body)
+			writeUdsStatusResponse(clientConn, statusCode, respBody)
 			return
 		}
 	}
@@ -500,12 +548,37 @@ func isUdsRequestAuthorized(secret string, requestTarget string, authHeaders []s
 }
 
 func writeUdsJSONResponse(conn net.Conn, body []byte) {
+	writeUdsStatusResponse(conn, 200, body)
+}
+
+func writeUdsStatusResponse(conn net.Conn, statusCode int, body []byte) {
+	if statusCode == 204 {
+		_, _ = io.WriteString(conn, "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+		return
+	}
+	reason := "OK"
+	switch statusCode {
+	case 400:
+		reason = "Bad Request"
+	case 401:
+		reason = "Unauthorized"
+	case 404:
+		reason = "Not Found"
+	case 413:
+		reason = "Payload Too Large"
+	case 500:
+		reason = "Internal Server Error"
+	}
 	resp := fmt.Sprintf(
-		"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+		"HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n",
+		statusCode,
+		reason,
 		len(body),
 	)
 	_, _ = io.WriteString(conn, resp)
-	_, _ = conn.Write(body)
+	if len(body) > 0 {
+		_, _ = conn.Write(body)
+	}
 }
 
 func parseQueryUint64(requestTarget, key string) uint64 {

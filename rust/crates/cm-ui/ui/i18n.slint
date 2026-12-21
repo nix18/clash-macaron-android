@@ -389,8 +389,16 @@ export global I18n {
         "Mihomo 内核";
     out property <string> opt-auto-check-update:
         lang == "en" ? "Auto-Check Updates" :
-        lang == "ja" ? "起動時に自動更新確認" :
+        lang == "ja" ? "自動更新チェック" :
         "自动检查更新";
+    out property <string> update-interval-never:
+        lang == "en" ? "Never" :
+        lang == "ja" ? "しない" :
+        "永不";
+    out property <string> btn-ignore-update:
+        lang == "en" ? "Ignore This Version" :
+        lang == "ja" ? "この版をスキップ" :
+        "忽略此版本";
     out property <string> btn-check-update:
         lang == "en" ? "Check for Updates" :
         lang == "ja" ? "更新を確認" :

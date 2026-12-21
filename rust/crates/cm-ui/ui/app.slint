@@ -49,7 +49,7 @@ export component MainWindow inherits Window {
     in-out property <string> vpn-error-text: "";
     in-out property <string> uptime-text: "00:00:00";
     in-out property <string> active-profile-name: "";
-    in-out property <string> app-version: "0.1.9";
+    in-out property <string> app-version: "0.1.10";
     in-out property <string> core-version: "";
     in-out property <int> outbound-mode: 0;
     in-out property <string> down-speed-text: "0 B/s";
@@ -111,6 +111,7 @@ export component MainWindow inherits Window {
     in-out property <int> delay-test-concurrency: 8;
     in-out property <int> theme-mode: 0;
     in-out property <bool> auto-check-update: true;
+    in-out property <int> update-check-interval-hours: 12;
     in-out property <int> update-status: 0;
     in-out property <string> update-latest-version: "";
     in-out property <string> update-size-text: "";
@@ -171,7 +172,9 @@ export component MainWindow inherits Window {
     callback set-language(string);
     callback set-reduce-animations(bool);
     callback set-auto-check-update(bool);
+    callback set-update-check-interval(int);
     callback check-app-update();
+    callback ignore-update-version();
     callback download-install-update();
     callback close-connection(string);
     callback close-all-connections();
@@ -560,6 +563,7 @@ export component MainWindow inherits Window {
                     app-version: root.app-version;
                     core-version: root.core-version;
                     auto-check-update: root.auto-check-update;
+                    update-check-interval-hours: root.update-check-interval-hours;
                     update-status: root.update-status;
                     update-latest-version: root.update-latest-version;
                     update-size-text: root.update-size-text;
@@ -586,7 +590,9 @@ export component MainWindow inherits Window {
                     set-language(l) => { root.set-language(l); }
                     set-reduce-animations(v) => { root.set-reduce-animations(v); }
                     set-auto-check-update(v) => { root.set-auto-check-update(v); }
+                    set-update-check-interval(h) => { root.set-update-check-interval(h); }
                     check-app-update => { root.check-app-update(); }
+                    ignore-update-version => { root.ignore-update-version(); }
                     download-install-update => { root.download-install-update(); }
                     open-diagnostics => {
                         root.diagnostics-overlay-open = true;

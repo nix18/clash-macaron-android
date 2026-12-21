@@ -204,6 +204,10 @@ pub fn update_check_ts_path(data_dir: &Path) -> PathBuf {
     data_dir.join("update_check_ts.txt")
 }
 
+pub fn ignored_update_version_path(data_dir: &Path) -> PathBuf {
+    data_dir.join("ignored_update_version.txt")
+}
+
 pub fn profile_config_path(data_dir: &Path) -> PathBuf {
     data_dir.join("profile.yaml")
 }
@@ -341,6 +345,17 @@ pub fn load_last_update_check_secs(data_dir: &Path) -> u64 {
 
 pub fn save_last_update_check_secs(data_dir: &Path, ts_secs: u64) -> Result<()> {
     atomic_write_str(&update_check_ts_path(data_dir), &ts_secs.to_string())
+}
+
+pub fn load_ignored_update_version(data_dir: &Path) -> String {
+    fs::read_to_string(ignored_update_version_path(data_dir))
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default()
+}
+
+pub fn save_ignored_update_version(data_dir: &Path, version: &str) -> Result<()> {
+    atomic_write_str(&ignored_update_version_path(data_dir), version.trim())
 }
 
 #[cfg(test)]

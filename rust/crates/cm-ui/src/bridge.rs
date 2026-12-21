@@ -201,6 +201,9 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
     window.set_auto_connect_on_boot(st.effective_config.auto_connect_on_boot);
     window.set_hide_from_recents(st.effective_config.hide_from_recents);
     window.set_auto_check_update(st.effective_config.auto_check_update);
+    window.set_update_check_interval_hours(
+        st.effective_config.effective_update_check_interval_hours() as i32,
+    );
     window.set_allow_lan(st.effective_config.allow_lan);
     window.set_delay_test_method(delay_test_method_to_int(
         st.effective_config.delay_test_method,
@@ -1946,6 +1949,26 @@ pub fn wire_callbacks(
             if let Some(w) = weak.upgrade() {
                 mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
                     cfg.auto_check_update = enabled;
+                    if enabled && cfg.update_check_interval_hours == 0 {
+                        cfg.update_check_interval_hours =
+                            cm_types::DEFAULT_UPDATE_CHECK_INTERVAL_HOURS;
+                    }
+                });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_update_check_interval(move |hours| {
+            let clean = hours.max(0) as u32;
+            if let Some(w) = weak.upgrade() {
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.auto_check_update = clean > 0;
+                    cfg.update_check_interval_hours = clean;
                 });
             }
         });
@@ -1955,6 +1978,13 @@ pub fn wire_callbacks(
         let ctrl = Arc::clone(&controller);
         window.on_check_app_update(move || {
             ctrl.dispatch(CoreCommand::CheckAppUpdate { manual: true });
+        });
+    }
+
+    {
+        let ctrl = Arc::clone(&controller);
+        window.on_ignore_update_version(move || {
+            ctrl.dispatch(CoreCommand::IgnoreUpdateVersion(String::new()));
         });
     }
 

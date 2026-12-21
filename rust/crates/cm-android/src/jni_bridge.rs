@@ -155,6 +155,35 @@ impl AndroidBridge {
         })
     }
 
+    pub fn show_update_notification(&self, version: &str, size_text: &str) {
+        let res = self.with_env(|env, obj| {
+            let j_ver = env
+                .new_string(version)
+                .context("allocate version JString")?;
+            let j_size = env
+                .new_string(size_text)
+                .context("allocate sizeText JString")?;
+            let val = env
+                .call_method(
+                    obj,
+                    "showUpdateNotification",
+                    "(Ljava/lang/String;Ljava/lang/String;)V",
+                    &[JValue::Object(&j_ver), JValue::Object(&j_size)],
+                )
+                .context("JNI call ClashActivity.showUpdateNotification failed")?;
+            val.v().context("expected void return")
+        });
+        if let Err(err) = res {
+            tracing::warn!(%err, version, "showUpdateNotification failed");
+        }
+    }
+
+    pub fn cancel_update_notification(&self) {
+        if let Err(err) = self.call_void_no_args("cancelUpdateNotification") {
+            tracing::warn!(%err, "cancelUpdateNotification failed");
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn request_start_vpn(
         &self,
@@ -398,6 +427,16 @@ impl VpnBackend for AndroidVpnBackend {
     fn auto_update_enabled(&self) -> bool {
         !cfg!(feature = "ci-walkthrough")
     }
+
+    fn show_update_notification(&self, version: &str, size_text: &str) {
+        if !cfg!(feature = "ci-walkthrough") {
+            self.bridge.show_update_notification(version, size_text);
+        }
+    }
+
+    fn cancel_update_notification(&self) {
+        self.bridge.cancel_update_notification();
+    }
 }
 
 pub struct AndroidPlatformActions {
@@ -575,6 +614,30 @@ pub extern "system" fn Java_io_github_nix18_clashmacaron_NativeBridge_nativeOnLi
     global_event_hub().send(PlatformEvent::LifecyclePause {
         paused: paused != 0,
     });
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_nix18_clashmacaron_NativeBridge_nativeOnIgnoreUpdateVersion<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _class: JClass<'local>,
+    version: JString<'local>,
+) {
+    let version = read_jstring(&mut env, &version);
+    if !version.trim().is_empty() {
+        global_event_hub().send(PlatformEvent::IgnoreUpdateVersion { version });
+    }
+}
+
+#[no_mangle]
+pub extern "system" fn Java_io_github_nix18_clashmacaron_NativeBridge_nativeOnOpenUpdateSettings<
+    'local,
+>(
+    _env: JNIEnv<'local>,
+    _class: JClass<'local>,
+) {
+    global_event_hub().send(PlatformEvent::OpenUpdateSettings);
 }
 
 #[no_mangle]

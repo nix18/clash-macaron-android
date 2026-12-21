@@ -30,9 +30,10 @@ export component TabSettings inherits Rectangle {
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
-    in property <string> app-version: "0.1.9";
+    in property <string> app-version: "0.1.10";
     in property <string> core-version: "";
     in property <bool> auto-check-update: true;
+    in property <int> update-check-interval-hours: 12;
     in property <int> update-status: 0; // 0=Idle,1=Checking,2=Available,3=UpToDate,4=Downloading,5=ReadyToInstall,6=Error
     in property <string> update-latest-version: "";
     in property <string> update-size-text: "";
@@ -57,7 +58,9 @@ export component TabSettings inherits Rectangle {
     callback set-language(string);
     callback set-reduce-animations(bool);
     callback set-auto-check-update(bool);
+    callback set-update-check-interval(int);
     callback check-app-update();
+    callback ignore-update-version();
     callback download-install-update();
     callback open-diagnostics();
 
@@ -976,20 +979,115 @@ export component TabSettings inherits Rectangle {
                         }
                     }
 
-                    // Auto-Check Updates switch
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
+                    // Auto-Check Updates interval selector (Never / 6h / 12h default / 24h)
+                    VerticalLayout {
+                        spacing: 6px;
+
                         Text {
                             text: I18n.opt-auto-check-update;
                             font-size: 13px;
                             color: Theme.text-primary;
-                            vertical-alignment: center;
                         }
-                        MacaronSwitch {
-                            checked: root.auto-check-update;
-                            acc-label: "switch-auto-check-update";
-                            toggled(v) => { root.set-auto-check-update(v); }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.update-check-interval-hours == 0 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.update-check-interval-hours == 0 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "update-interval-0";
+                                accessible-action-default => { root.set-update-check-interval(0); }
+                                TouchArea { clicked => { root.set-update-check-interval(0); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.update-interval-never;
+                                    font-size: 12px;
+                                    font-weight: root.update-check-interval-hours == 0 ? 700 : 500;
+                                    color: root.update-check-interval-hours == 0 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.update-check-interval-hours == 6 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.update-check-interval-hours == 6 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "update-interval-6";
+                                accessible-action-default => { root.set-update-check-interval(6); }
+                                TouchArea { clicked => { root.set-update-check-interval(6); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "6h";
+                                    font-size: 12px;
+                                    font-weight: root.update-check-interval-hours == 6 ? 700 : 500;
+                                    color: root.update-check-interval-hours == 6 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.update-check-interval-hours == 12 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.update-check-interval-hours == 12 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "update-interval-12";
+                                accessible-action-default => { root.set-update-check-interval(12); }
+                                TouchArea { clicked => { root.set-update-check-interval(12); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "12h";
+                                    font-size: 12px;
+                                    font-weight: root.update-check-interval-hours == 12 ? 700 : 500;
+                                    color: root.update-check-interval-hours == 12 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.update-check-interval-hours == 24 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.update-check-interval-hours == 24 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "update-interval-24";
+                                accessible-action-default => { root.set-update-check-interval(24); }
+                                TouchArea { clicked => { root.set-update-check-interval(24); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "24h";
+                                    font-size: 12px;
+                                    font-weight: root.update-check-interval-hours == 24 ? 700 : 500;
+                                    color: root.update-check-interval-hours == 24 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
                         }
                     }
 
@@ -1081,17 +1179,31 @@ export component TabSettings inherits Rectangle {
                                 }
                             }
 
-                            MacaronButton {
-                                text: root.update-status == 5 ? I18n.btn-install-now
-                                    : root.update-status == 4 ? (I18n.update-downloading-prefix + " " + root.update-progress-pct + "%")
-                                    : I18n.btn-download-install;
-                                style: 0;
-                                enabled: root.update-status != 4;
-                                acc-label: "btn-download-install-update";
-                                clicked => { root.download-install-update(); }
-                                IconArrowDown {
-                                    size: 15px;
-                                    color: Theme.accent-primary-fg;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: stretch;
+
+                                MacaronButton {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    text: root.update-status == 5 ? I18n.btn-install-now
+                                        : root.update-status == 4 ? (I18n.update-downloading-prefix + " " + root.update-progress-pct + "%")
+                                        : I18n.btn-download-install;
+                                    style: 0;
+                                    enabled: root.update-status != 4;
+                                    acc-label: "btn-download-install-update";
+                                    clicked => { root.download-install-update(); }
+                                    IconArrowDown {
+                                        size: 15px;
+                                        color: Theme.accent-primary-fg;
+                                    }
+                                }
+
+                                if (root.update-status == 2) : MacaronButton {
+                                    text: I18n.btn-ignore-update;
+                                    style: 2;
+                                    acc-label: "btn-ignore-update";
+                                    clicked => { root.ignore-update-version(); }
                                 }
                             }
                         }

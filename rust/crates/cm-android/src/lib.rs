@@ -52,6 +52,10 @@ pub enum PlatformEvent {
     LifecyclePause {
         paused: bool,
     },
+    IgnoreUpdateVersion {
+        version: String,
+    },
+    OpenUpdateSettings,
 }
 
 /// Thread-safe event hub that buffers early cold-start JNI callbacks until `android_main`
@@ -285,6 +289,10 @@ pub fn apply_platform_event<FClip, FTheme>(
         PlatformEvent::LifecyclePause { paused } => {
             controller.set_ui_hibernating(paused);
         }
+        PlatformEvent::IgnoreUpdateVersion { version } => {
+            controller.dispatch(CoreCommand::IgnoreUpdateVersion(version));
+        }
+        PlatformEvent::OpenUpdateSettings => {}
     }
 }
 
@@ -604,6 +612,7 @@ pub fn android_main(app: slint::android::AndroidApp) {
                 APP_IN_BACKGROUND.store(paused, std::sync::atomic::Ordering::Release);
             }
             let resumed = matches!(evt, PlatformEvent::LifecyclePause { paused: false });
+            let open_settings = matches!(evt, PlatformEvent::OpenUpdateSettings);
             apply_platform_event(
                 evt,
                 &pump_ctrl,
@@ -623,6 +632,11 @@ pub fn android_main(app: slint::android::AndroidApp) {
             if resumed {
                 let _ = slint::invoke_from_event_loop(|| {
                     with_active_ui(|ui| ui.restore_after_resume());
+                });
+            }
+            if open_settings {
+                let _ = slint::invoke_from_event_loop(|| {
+                    with_active_ui(|ui| ui.open_settings_tab());
                 });
             }
         }
