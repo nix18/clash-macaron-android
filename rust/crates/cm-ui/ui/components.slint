@@ -190,13 +190,17 @@ export component MacaronLineEdit inherits Rectangle {
     in property <string> placeholder-text: "";
     in property <bool> show-search-icon: false;
     in property <bool> show-clear: true;
+    in property <bool> auto-expand: false;
+    in property <length> max-expand-height: 96px;
     in property <string> acc-label: "";
     callback edited(string);
     callback accepted(string);
 
-    height: Theme.tap-min;
+    height: root.auto-expand
+        ? clamp(input.preferred-height + 20px, Theme.tap-min, root.max-expand-height)
+        : Theme.tap-min;
     vertical-stretch: 0;
-    border-radius: Theme.radius-pill;
+    border-radius: root.auto-expand && self.height > 54px ? Theme.radius-card : Theme.radius-pill;
     background: Theme.bg-input;
     border-width: input.has-focus ? 1.5px : 1px;
     border-color: input.has-focus ? Theme.accent-primary : Theme.border;
@@ -206,6 +210,8 @@ export component MacaronLineEdit inherits Rectangle {
     accessible-value: root.text;
     accessible-action-set-value(val) => {
         root.text = val;
+        scroll.content-x = 0px;
+        scroll.content-y = 0px;
         root.edited(val);
     }
 
@@ -230,16 +236,20 @@ export component MacaronLineEdit inherits Rectangle {
             }
         }
 
-        Rectangle {
+        scroll := Flickable {
             horizontal-stretch: 1;
-            background: transparent;
-            clip: true;
+            min-width: 0px;
+            content-width: root.auto-expand ? self.width : max(self.width, input.preferred-width + 16px);
+            content-height: root.auto-expand ? max(self.height, input.preferred-height + 16px) : self.height;
+            interactive: root.auto-expand
+                ? (input.preferred-height + 16px > self.height)
+                : (input.preferred-width + 16px > self.width);
 
             if (root.text == "") : Text {
                 x: 0px;
                 y: 0px;
-                width: 100%;
-                height: 100%;
+                width: scroll.width;
+                height: scroll.height;
                 text: root.placeholder-text;
                 font-size: 13px;
                 color: Theme.text-muted;
@@ -249,9 +259,9 @@ export component MacaronLineEdit inherits Rectangle {
 
             input := TextInput {
                 x: 0px;
-                y: 0px;
-                width: 100%;
-                height: 100%;
+                y: root.auto-expand ? 8px : 0px;
+                width: root.auto-expand ? scroll.width : max(scroll.width, self.preferred-width + 16px);
+                height: root.auto-expand ? max(scroll.height - 16px, self.preferred-height) : scroll.height;
                 accessible-role: none;
                 text <=> root.text;
                 font-size: 13px;
@@ -259,8 +269,37 @@ export component MacaronLineEdit inherits Rectangle {
                 selection-background-color: Theme.accent-primary-soft;
                 selection-foreground-color: Theme.text-primary;
                 vertical-alignment: center;
-                single-line: true;
-                edited => { root.edited(self.text); }
+                single-line: !root.auto-expand;
+                wrap: root.auto-expand ? char-wrap : no-wrap;
+                key-pressed(ev) => {
+                    if (root.auto-expand && ev.text == Key.Return) {
+                        root.accepted(self.text);
+                        return accept;
+                    }
+                    return reject;
+                }
+                cursor-position-changed(cursor-pos) => {
+                    if (!root.auto-expand) {
+                        if (cursor-pos.x + scroll.content-x < 12px) {
+                            scroll.content-x = min(0px, 12px - cursor-pos.x);
+                        } else if (cursor-pos.x + scroll.content-x > scroll.width - 16px) {
+                            scroll.content-x = min(0px, max(scroll.width - scroll.content-width, scroll.width - 16px - cursor-pos.x));
+                        }
+                    } else {
+                        if (cursor-pos.y + input.y + scroll.content-y < 8px) {
+                            scroll.content-y = min(0px, 8px - (cursor-pos.y + input.y));
+                        } else if (cursor-pos.y + input.y + 20px + scroll.content-y > scroll.height - 8px) {
+                            scroll.content-y = min(0px, max(scroll.height - scroll.content-height, scroll.height - 28px - (cursor-pos.y + input.y)));
+                        }
+                    }
+                }
+                edited => {
+                    if (self.text == "") {
+                        scroll.content-x = 0px;
+                        scroll.content-y = 0px;
+                    }
+                    root.edited(self.text);
+                }
                 accepted => { root.accepted(self.text); }
             }
         }
@@ -275,6 +314,8 @@ export component MacaronLineEdit inherits Rectangle {
             clear-ta := TouchArea {
                 clicked => {
                     root.text = "";
+                    scroll.content-x = 0px;
+                    scroll.content-y = 0px;
                     root.edited("");
                 }
             }

@@ -482,6 +482,18 @@ impl cm_ui::PlatformActions for FilteredAndroidPlatformActions {
         self.inner.open_system_vpn_settings();
     }
 
+    fn private_dns_mode(&self) -> i32 {
+        self.inner.private_dns_mode()
+    }
+
+    fn private_dns_hostname(&self) -> String {
+        self.inner.private_dns_hostname()
+    }
+
+    fn open_system_network_settings(&self) {
+        self.inner.open_system_network_settings();
+    }
+
     fn set_system_bars_dark(&self, is_dark: bool) {
         self.inner.set_system_bars_dark(is_dark);
     }

@@ -90,6 +90,10 @@ pub struct UiLocalState {
     pub last_back_press: Option<Instant>,
     pub battery_checked_once: bool,
     pub force_battery_check: bool,
+    pub private_dns_checked_once: bool,
+    pub force_private_dns_check: bool,
+    pub last_private_dns_mode: i32,
+    pub last_checked_tab: i32,
     pub models_evicted: bool,
     pub proxy_view_rev: u64,
     pub rule_view_rev: u64,
@@ -140,6 +144,10 @@ impl UiLocalState {
             last_back_press: None,
             battery_checked_once: false,
             force_battery_check: false,
+            private_dns_checked_once: false,
+            force_private_dns_check: false,
+            last_private_dns_mode: 0,
+            last_checked_tab: -1,
             models_evicted: false,
             proxy_view_rev: 0,
             rule_view_rev: 0,
@@ -889,16 +897,29 @@ pub fn sync_window_from_snapshot(
     }
 
     st.models_evicted = false;
+    let active_tab = window.get_active_tab();
+    let tab_changed = active_tab != st.last_checked_tab;
+    st.last_checked_tab = active_tab;
     let should_check_battery =
-        !st.battery_checked_once || st.force_battery_check || window.get_active_tab() == 3;
+        !st.battery_checked_once || st.force_battery_check || (tab_changed && active_tab == 3);
     if should_check_battery {
         st.battery_checked_once = true;
         st.force_battery_check = false;
+    }
+    let should_check_private_dns = !st.private_dns_checked_once
+        || st.force_private_dns_check
+        || (tab_changed && (active_tab == 0 || active_tab == 3));
+    if should_check_private_dns {
+        st.private_dns_checked_once = true;
+        st.force_private_dns_check = false;
     }
 
     drop(st);
     if should_check_battery {
         window.set_battery_exempt(platform.is_ignoring_battery_optimizations());
+    }
+    if should_check_private_dns {
+        refresh_private_dns_ui(window, platform, state);
     }
     if let Some(hide) = hide_from_recents_sync {
         platform.set_hide_from_recents(hide);
@@ -906,6 +927,40 @@ pub fn sync_window_from_snapshot(
     if let Some(dark) = system_bars_dark {
         platform.set_system_bars_dark(dark);
     }
+}
+
+fn sanitize_single_line_input(raw: &str) -> String {
+    raw.chars()
+        .filter(|&c| c != '\r' && c != '\n')
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn refresh_private_dns_ui(
+    window: &MainWindow,
+    platform: &dyn PlatformActions,
+    state: &Mutex<UiLocalState>,
+) -> (i32, String) {
+    let mode = platform.private_dns_mode().clamp(0, 2);
+    let hostname = if mode == 2 {
+        platform.private_dns_hostname().trim().to_string()
+    } else {
+        String::new()
+    };
+    let prev_mode = {
+        let mut st = state.lock();
+        let prev = st.last_private_dns_mode;
+        st.last_private_dns_mode = mode;
+        prev
+    };
+    window.set_private_dns_mode(mode);
+    window.set_private_dns_hostname(SharedString::from(hostname.as_str()));
+    // Reset banner dismissal when Private DNS is turned off or escalated to strict mode.
+    if mode == 0 || (mode == 2 && prev_mode != 2) {
+        window.set_private_dns_banner_dismissed(false);
+    }
+    (mode, hostname)
 }
 
 pub fn evict_background_caches_impl(window: &MainWindow, state: &Mutex<UiLocalState>) {
@@ -1084,12 +1139,45 @@ pub fn wire_callbacks(
 
     // VPN Toggle
     {
+        let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
         window.on_toggle_vpn(move || {
             let active = ctrl.snapshot_clone().vpn_state.is_active();
             if active {
                 ctrl.dispatch(CoreCommand::StopVpn);
             } else {
+                if let Some(w) = weak.upgrade() {
+                    let (dns_mode, dns_host) = refresh_private_dns_ui(&w, platform.as_ref(), &state);
+                    if dns_mode > 0 {
+                        let lang = state.lock().effective_config.language;
+                        let msg = match (lang, dns_mode) {
+                            (AppLanguage::En, 2) if !dns_host.is_empty() => format!(
+                                "System Private DNS ({dns_host}) is active and may block VPN traffic. Turn it off in Android Settings."
+                            ),
+                            (AppLanguage::En, _) => {
+                                "System Private DNS is active and may conflict with Fake-IP/cellular VPN. Recommended: turn it off in Android Settings."
+                                    .to_string()
+                            }
+                            (AppLanguage::Ja, 2) if !dns_host.is_empty() => format!(
+                                "システムプライベート DNS（{dns_host}）が有効です。通信不良を避けるためオフを推奨します。"
+                            ),
+                            (AppLanguage::Ja, _) => {
+                                "システムプライベート DNS が有効です。Fake-IP やモバイル回線との競合を避けるためオフを推奨します。"
+                                    .to_string()
+                            }
+                            (AppLanguage::ZhCn, 2) if !dns_host.is_empty() => format!(
+                                "检测到系统私人 DNS（{dns_host}）已开启，可能影响 VPN 联网，建议前往系统设置关闭"
+                            ),
+                            (AppLanguage::ZhCn, _) => {
+                                "检测到系统私人 DNS 已开启，可能影响蜂窝流量与 Fake-IP 联网，建议前往系统设置关闭"
+                                    .to_string()
+                            }
+                        };
+                        show_local_notice(&w, &state, NoticeTone::Warning, msg);
+                    }
+                }
                 ctrl.dispatch(CoreCommand::StartVpn);
             }
         });
@@ -1364,7 +1452,7 @@ pub fn wire_callbacks(
         let ctrl = Arc::clone(&controller);
         let state = Arc::clone(&state);
         window.on_import_url_clicked(move |name, url| {
-            let trimmed_url = url.trim();
+            let trimmed_url = sanitize_single_line_input(url.as_str());
             if trimmed_url.is_empty() {
                 if let Some(w) = weak.upgrade() {
                     show_local_notice(
@@ -1377,8 +1465,8 @@ pub fn wire_callbacks(
                 return;
             }
             ctrl.dispatch(CoreCommand::ImportProfileUrl {
-                name: name.trim().to_string(),
-                url: trimmed_url.to_string(),
+                name: sanitize_single_line_input(name.as_str()),
+                url: trimmed_url,
             });
         });
     }
@@ -1417,7 +1505,7 @@ pub fn wire_callbacks(
             let port = port_text.trim().parse::<u16>().unwrap_or(443);
             let network = if is_udp { "udp" } else { "tcp" }.to_string();
             ctrl.dispatch(CoreCommand::EvaluateRoutePreview {
-                target: host.trim().to_string(),
+                target: sanitize_single_line_input(host.as_str()),
                 port,
                 network,
             });
@@ -1779,6 +1867,22 @@ pub fn wire_callbacks(
     }
 
     {
+        let platform = Arc::clone(&platform);
+        window.on_open_private_dns_settings(move || {
+            platform.open_system_network_settings();
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        window.on_dismiss_private_dns_banner(move || {
+            if let Some(w) = weak.upgrade() {
+                w.set_private_dns_banner_dismissed(true);
+            }
+        });
+    }
+
+    {
         let weak = window.as_weak();
         let ctrl = Arc::clone(&controller);
         let platform = Arc::clone(&platform);
@@ -1849,7 +1953,8 @@ pub fn wire_callbacks(
                 return;
             };
             let lang = state.lock().effective_config.language;
-            match normalize_delay_test_url(raw.as_str()) {
+            let cleaned_raw = sanitize_single_line_input(raw.as_str());
+            match normalize_delay_test_url(&cleaned_raw) {
                 Ok(valid) => {
                     mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
                         cfg.delay_test_url = valid.clone();

@@ -23,12 +23,17 @@ export component TabHome inherits Rectangle {
     in property <string> primary-exit-region: "";
     in property <string> primary-exit-delay-text: "--";
     in property <int> primary-exit-delay-tier: 3;
+    in property <int> private-dns-mode: 0; // 0=Off, 1=Auto(opportunistic), 2=Strict(hostname)
+    in property <string> private-dns-hostname: "";
+    in property <bool> private-dns-banner-dismissed: false;
 
     callback toggle-vpn();
     callback select-mode(int);
     callback open-diagnostics();
     callback auto-select-best(string);
     callback open-proxies-tab();
+    callback open-private-dns-settings();
+    callback dismiss-private-dns-banner();
 
     out property <ElementRect> geo-btn-connect: {
         x: btn-connect.absolute-position.x / 1px,
@@ -298,6 +303,71 @@ export component TabHome inherits Rectangle {
                                 vertical-alignment: center;
                                 overflow: elide;
                             }
+                        }
+                    }
+                }
+            }
+
+            // Proactive System Private DNS Warning Card (placed below Hero & Mode bar to keep core geometry fixed)
+            if (root.private-dns-mode > 0 && !root.private-dns-banner-dismissed) : Rectangle {
+                border-radius: Theme.radius-card;
+                background: root.private-dns-mode == 2 ? Theme.sakura-bg : Theme.peach-bg;
+                border-width: 1px;
+                border-color: root.private-dns-mode == 2 ? Theme.sakura-border : Theme.peach-border;
+                clip: true;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            IconShield {
+                                size: 16px;
+                                color: root.private-dns-mode == 2 ? Theme.sakura-fg : Theme.peach-fg;
+                            }
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: root.private-dns-mode == 2 && root.private-dns-hostname != ""
+                                ? (I18n.private-dns-banner-title-strict + " (" + root.private-dns-hostname + ")")
+                                : root.private-dns-mode == 2
+                                    ? I18n.private-dns-banner-title-strict
+                                    : I18n.private-dns-banner-title-auto;
+                            font-size: 13px;
+                            font-weight: 700;
+                            color: root.private-dns-mode == 2 ? Theme.sakura-fg : Theme.peach-fg;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    Text {
+                        text: I18n.private-dns-banner-desc;
+                        font-size: 11.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        MacaronButton {
+                            horizontal-stretch: 1;
+                            text: I18n.btn-open-private-dns;
+                            style: 2;
+                            acc-label: "btn-open-private-dns-settings";
+                            clicked => { root.open-private-dns-settings(); }
+                        }
+
+                        MacaronButton {
+                            text: I18n.btn-dismiss-reminder;
+                            style: 2;
+                            acc-label: "btn-dismiss-private-dns";
+                            clicked => { root.dismiss-private-dns-banner(); }
                         }
                     }
                 }

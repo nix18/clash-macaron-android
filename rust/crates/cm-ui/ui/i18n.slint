@@ -108,6 +108,43 @@ export global I18n {
         lang == "ja" ? "プロファイルを追加するとノードが表示されます" :
         "导入配置后即可查看并切换代理节点";
 
+    out property <string> private-dns-banner-title-auto:
+        lang == "en" ? "System Private DNS is On (Auto)" :
+        lang == "ja" ? "システムプライベート DNS が有効（自動）" :
+        "检测到系统私人 DNS 已开启（自动）";
+    out property <string> private-dns-banner-title-strict:
+        lang == "en" ? "System Private DNS is On" :
+        lang == "ja" ? "システムプライベート DNS が有効" :
+        "检测到系统私人 DNS 已开启";
+    out property <string> private-dns-banner-desc:
+        lang == "en" ? "DoT (port 853) can bypass Fake-IP or break cellular VPN traffic. Turn Private DNS off in Android Settings and let Mihomo handle encrypted DNS." :
+        lang == "ja" ? "DoT（853）が Fake-IP を迂回したりモバイル回線で通信不良を起こす場合があります。システム設定でオフにすることを推奨します。" :
+        "系统 DoT（853 端口）可能绕过 Fake-IP 或导致蜂窝流量断网，建议在系统设置中关闭私人 DNS，由内核 DoH/DoT 统一解析。";
+    out property <string> btn-open-private-dns:
+        lang == "en" ? "Open Settings" :
+        lang == "ja" ? "システム設定を開く" :
+        "去系统设置关闭";
+    out property <string> btn-dismiss-reminder:
+        lang == "en" ? "Dismiss" :
+        lang == "ja" ? "閉じる" :
+        "暂不提醒";
+    out property <string> opt-private-dns-status:
+        lang == "en" ? "System Private DNS" :
+        lang == "ja" ? "システムプライベート DNS" :
+        "系统私人 DNS";
+    out property <string> private-dns-status-off:
+        lang == "en" ? "Off (Recommended)" :
+        lang == "ja" ? "オフ（推奨）" :
+        "已关闭（推荐）";
+    out property <string> private-dns-status-auto:
+        lang == "en" ? "Auto · Turn Off" :
+        lang == "ja" ? "自動・オフ推奨" :
+        "自动 · 建议关闭";
+    out property <string> private-dns-status-strict:
+        lang == "en" ? "Strict · Turn Off" :
+        lang == "ja" ? "指定ホスト・オフ推奨" :
+        "已指定 · 建议关闭";
+
     // Proxies Tab
     out property <string> proxy-search-placeholder:
         lang == "en" ? "Search nodes (hk, jp, 香港, 日本...)" :

@@ -43,6 +43,9 @@ struct MockPlatform {
     boot_autostart_calls: AtomicUsize,
     system_bars_dark_calls: parking_lot::Mutex<Vec<bool>>,
     move_to_back_calls: AtomicUsize,
+    private_dns_mode: std::sync::atomic::AtomicI32,
+    private_dns_hostname: parking_lot::Mutex<String>,
+    open_network_settings_calls: AtomicUsize,
 }
 
 impl Default for MockPlatform {
@@ -56,6 +59,9 @@ impl Default for MockPlatform {
             boot_autostart_calls: AtomicUsize::new(0),
             system_bars_dark_calls: parking_lot::Mutex::new(Vec::new()),
             move_to_back_calls: AtomicUsize::new(0),
+            private_dns_mode: std::sync::atomic::AtomicI32::new(0),
+            private_dns_hostname: parking_lot::Mutex::new(String::new()),
+            open_network_settings_calls: AtomicUsize::new(0),
         }
     }
 }
@@ -76,6 +82,16 @@ impl PlatformActions for MockPlatform {
     }
     fn set_boot_auto_start(&self, _enabled: bool) {
         self.boot_autostart_calls.fetch_add(1, Ordering::SeqCst);
+    }
+    fn private_dns_mode(&self) -> i32 {
+        self.private_dns_mode.load(Ordering::SeqCst)
+    }
+    fn private_dns_hostname(&self) -> String {
+        self.private_dns_hostname.lock().clone()
+    }
+    fn open_system_network_settings(&self) {
+        self.open_network_settings_calls
+            .fetch_add(1, Ordering::SeqCst);
     }
     fn set_system_bars_dark(&self, is_dark: bool) {
         self.system_bars_dark_calls.lock().push(is_dark);
@@ -461,13 +477,19 @@ rules:
         controller.snapshot_clone().app_config.delay_test_url == cm_types::DEFAULT_DELAY_TEST_URL
     });
 
-    // Custom valid URL: 1 Hz telemetry sync must NOT clobber user draft input before Apply
+    // Custom valid URL: full-width auto-expanding input + 1 Hz telemetry sync must NOT clobber draft
+    let url_input_width = find_by_label("input-delay-test-url").size().width;
+    assert!(
+        url_input_width >= 300.0,
+        "delay test URL input must span full card width on 390px screen, got {url_input_width}"
+    );
     find_by_label("input-delay-test-url")
-        .set_accessible_value("  https://connectivitycheck.gstatic.com/generate_204  ");
+        .set_accessible_value("  https://connectivitycheck.gstatic.com/generate_204\n");
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
     ui.sync_from_snapshot();
     assert_eq!(
         win.get_delay_test_url_text().as_str(),
-        "  https://connectivitycheck.gstatic.com/generate_204  "
+        "  https://connectivitycheck.gstatic.com/generate_204\n"
     );
     find_by_label("btn-apply-delay-test-url").invoke_accessible_default_action();
     assert_eq!(
@@ -757,7 +779,40 @@ rules:
         );
     }
 
-    // 10. Background cache eviction & clean restore on sync_from_snapshot
+    // 10. Proactive Private DNS reminder banner on Home & Settings + resume refresh
+    win.set_active_tab(0);
+    platform.private_dns_mode.store(2, Ordering::SeqCst);
+    *platform.private_dns_hostname.lock() = "doh.pub".to_string();
+    ui.restore_after_resume();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(win.get_private_dns_mode(), 2);
+    assert_eq!(win.get_private_dns_hostname().as_str(), "doh.pub");
+    assert!(!win.get_private_dns_banner_dismissed());
+
+    find_by_label("btn-open-private-dns-settings").invoke_accessible_default_action();
+    assert_eq!(
+        platform.open_network_settings_calls.load(Ordering::SeqCst),
+        1
+    );
+
+    // Tapping Connect while Private DNS is active emits a proactive Warning notice
+    find_by_label("btn-connect").invoke_accessible_default_action();
+    assert!(win.get_notice_visible());
+    assert_eq!(win.get_notice_tone(), 2);
+    find_by_label("btn-dismiss-notice").invoke_accessible_default_action();
+    assert!(!win.get_notice_visible());
+
+    find_by_label("btn-dismiss-private-dns").invoke_accessible_default_action();
+    assert!(win.get_private_dns_banner_dismissed());
+
+    // Turning Private DNS off and resuming clears the warning and resets dismissal
+    platform.private_dns_mode.store(0, Ordering::SeqCst);
+    platform.private_dns_hostname.lock().clear();
+    ui.restore_after_resume();
+    assert_eq!(win.get_private_dns_mode(), 0);
+    assert!(!win.get_private_dns_banner_dismissed());
+
+    // 11. Background cache eviction & clean restore on sync_from_snapshot
     assert!(win.get_proxy_rows().row_count() > 0);
     assert_eq!(win.get_rules().row_count(), 3);
     ui.evict_background_caches();

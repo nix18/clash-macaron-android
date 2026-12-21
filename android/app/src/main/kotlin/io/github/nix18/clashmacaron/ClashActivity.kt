@@ -699,6 +699,69 @@ class ClashActivity : NativeActivity() {
         }
     }
 
+    /**
+     * Read-only query of Android's system Private DNS mode (`off` / `opportunistic` / `hostname`).
+     * Never modifies system settings.
+     */
+    fun getPrivateDnsMode(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return "off"
+        }
+        return try {
+            val raw = Settings.Global.getString(contentResolver, "private_dns_mode")
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                .orEmpty()
+                .ifEmpty {
+                    Settings.Global.getString(contentResolver, "private_dns_default_mode")
+                        ?.trim()
+                        ?.lowercase(Locale.ROOT)
+                        .orEmpty()
+                }
+            when (raw) {
+                "off" -> "off"
+                "hostname" -> "hostname"
+                "opportunistic", "" -> "opportunistic"
+                else -> raw
+            }
+        } catch (_: Throwable) {
+            "off"
+        }
+    }
+
+    /**
+     * Read-only query of Android's configured Private DNS provider hostname (used when mode is `hostname`).
+     */
+    fun getPrivateDnsSpecifier(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return ""
+        }
+        return try {
+            Settings.Global.getString(contentResolver, "private_dns_specifier")
+                ?.trim()
+                .orEmpty()
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    fun openSystemNetworkSettings() {
+        runOnUiThread {
+            val intents = listOf(
+                Intent(Settings.ACTION_WIRELESS_SETTINGS),
+                Intent(Settings.ACTION_SETTINGS),
+            )
+            for (intent in intents) {
+                try {
+                    startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    return@runOnUiThread
+                } catch (_: Throwable) {
+                }
+            }
+            Log.w(TAG, "Failed to open system network / Private DNS settings")
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Internal helpers
     // -------------------------------------------------------------------------

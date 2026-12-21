@@ -136,6 +136,7 @@ export component TabProfiles inherits Rectangle {
                         }
 
                         import-url-input := MacaronLineEdit {
+                            auto-expand: true;
                             text <=> root.import-url-text;
                             placeholder-text: I18n.url-placeholder;
                             acc-label: "import-url-input";
@@ -356,30 +357,27 @@ export component TabProfiles inherits Rectangle {
                             }
                         }
 
-                        HorizontalLayout {
-                            spacing: 8px;
-
-                            route-host-input := MacaronLineEdit {
-                                horizontal-stretch: 3;
-                                text <=> root.route-host;
-                                placeholder-text: I18n.route-host-placeholder;
-                                acc-label: "route-host-input";
-                                accepted(_) => {
-                                    root.evaluate-route-preview(root.route-host, root.route-port, root.route-is-udp);
-                                }
-                            }
-
-                            route-port-input := MacaronLineEdit {
-                                horizontal-stretch: 1;
-                                text <=> root.route-port;
-                                placeholder-text: I18n.route-port-placeholder;
-                                show-clear: false;
-                                acc-label: "route-port-input";
+                        route-host-input := MacaronLineEdit {
+                            auto-expand: true;
+                            text <=> root.route-host;
+                            placeholder-text: I18n.route-host-placeholder;
+                            acc-label: "route-host-input";
+                            accepted(_) => {
+                                root.evaluate-route-preview(root.route-host, root.route-port, root.route-is-udp);
                             }
                         }
 
                         HorizontalLayout {
                             spacing: 8px;
+
+                            route-port-input := MacaronLineEdit {
+                                width: 84px;
+                                horizontal-stretch: 0;
+                                text <=> root.route-port;
+                                placeholder-text: I18n.route-port-placeholder;
+                                show-clear: false;
+                                acc-label: "route-port-input";
+                            }
 
                             MacaronChip {
                                 text: root.route-is-udp ? "UDP" : "TCP";

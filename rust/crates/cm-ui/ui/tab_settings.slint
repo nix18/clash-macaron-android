@@ -16,6 +16,8 @@ export component TabSettings inherits Rectangle {
     in property <bool> auto-connect-on-boot: false;
     in property <bool> hide-from-recents: true;
     in property <bool> battery-exempt: false;
+    in property <int> private-dns-mode: 0; // 0=Off, 1=Auto, 2=Strict
+    in property <string> private-dns-hostname: "";
     in property <bool> allow-lan: false;
     in-out property <string> mixed-port-text: "7890";
 
@@ -30,7 +32,7 @@ export component TabSettings inherits Rectangle {
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
-    in property <string> app-version: "0.1.11";
+    in property <string> app-version: "0.1.12";
     in property <string> core-version: "";
     in property <bool> auto-check-update: true;
     in property <int> update-check-interval-hours: 12;
@@ -49,6 +51,7 @@ export component TabSettings inherits Rectangle {
     callback set-hide-from-recents(bool);
     callback request-battery-exemption();
     callback open-system-vpn-settings();
+    callback open-private-dns-settings();
     callback set-allow-lan(bool);
     callback set-mixed-port(string);
     callback set-delay-test-method(int);
@@ -307,24 +310,19 @@ export component TabSettings inherits Rectangle {
                     if (root.delay-test-method == 0) : VerticalLayout {
                         spacing: 8px;
 
-                        Text {
-                            text: I18n.delay-test-url-label;
-                            font-size: 12.5px;
-                            font-weight: 600;
-                            color: Theme.text-secondary;
-                        }
-
                         HorizontalLayout {
                             spacing: 8px;
+                            alignment: space-between;
 
-                            MacaronLineEdit {
+                            Text {
                                 horizontal-stretch: 1;
                                 min-width: 0px;
-                                text <=> root.delay-test-url-text;
-                                placeholder-text: "https://www.gstatic.com/generate_204";
-                                show-clear: true;
-                                acc-label: "input-delay-test-url";
-                                accepted(v) => { root.set-delay-test-url(v); }
+                                text: I18n.delay-test-url-label;
+                                font-size: 12.5px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
                             }
 
                             MacaronButton {
@@ -333,6 +331,15 @@ export component TabSettings inherits Rectangle {
                                 acc-label: "btn-apply-delay-test-url";
                                 clicked => { root.set-delay-test-url(root.delay-test-url-text); }
                             }
+                        }
+
+                        MacaronLineEdit {
+                            auto-expand: true;
+                            text <=> root.delay-test-url-text;
+                            placeholder-text: "https://www.gstatic.com/generate_204";
+                            show-clear: true;
+                            acc-label: "input-delay-test-url";
+                            accepted(v) => { root.set-delay-test-url(v); }
                         }
 
                         HorizontalLayout {
@@ -688,6 +695,48 @@ export component TabSettings inherits Rectangle {
                         font-size: 11px;
                         color: Theme.text-muted;
                         wrap: word-wrap;
+                    }
+
+                    HorizontalLayout {
+                        min-height: Theme.tap-min;
+                        spacing: 8px;
+                        alignment: space-between;
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: I18n.opt-private-dns-status;
+                            font-size: 13px;
+                            color: Theme.text-primary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            MacaronBadge {
+                                text: root.private-dns-mode == 0 ? I18n.private-dns-status-off
+                                    : root.private-dns-mode == 2 ? I18n.private-dns-status-strict
+                                    : I18n.private-dns-status-auto;
+                                hue: root.private-dns-mode == 0 ? 0
+                                    : root.private-dns-mode == 2 ? 3
+                                    : 2;
+                            }
+                        }
+                    }
+
+                    if (root.private-dns-mode > 0) : Text {
+                        text: root.private-dns-mode == 2 && root.private-dns-hostname != ""
+                            ? (root.private-dns-hostname + " · " + I18n.private-dns-banner-desc)
+                            : I18n.private-dns-banner-desc;
+                        font-size: 11px;
+                        color: root.private-dns-mode == 2 ? Theme.sakura-fg : Theme.peach-fg;
+                        wrap: word-wrap;
+                    }
+
+                    if (root.private-dns-mode > 0) : MacaronButton {
+                        text: I18n.btn-open-private-dns;
+                        style: 2;
+                        acc-label: "btn-settings-private-dns";
+                        clicked => { root.open-private-dns-settings(); }
                     }
 
                     Rectangle {

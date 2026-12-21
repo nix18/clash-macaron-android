@@ -37,6 +37,14 @@ pub trait PlatformActions: Send + Sync + 'static {
     }
     fn request_ignore_battery_optimizations(&self) {}
     fn open_system_vpn_settings(&self) {}
+    /// Read-only Android system Private DNS mode: `0 = Off`, `1 = Automatic (opportunistic)`, `2 = Strict (hostname)`.
+    fn private_dns_mode(&self) -> i32 {
+        0
+    }
+    fn private_dns_hostname(&self) -> String {
+        String::new()
+    }
+    fn open_system_network_settings(&self) {}
     fn set_system_bars_dark(&self, _is_dark: bool) {}
     fn move_to_back(&self) {}
 }
@@ -136,9 +144,13 @@ impl MobileUiHandle {
         evict_background_caches_impl(&self.window, &self.state);
     }
 
-    /// Re-populates any evicted UI models and refreshes battery-exemption state on resume.
+    /// Re-populates any evicted UI models and refreshes battery-exemption and Private DNS state on resume.
     pub fn restore_after_resume(&self) {
-        self.state.lock().force_battery_check = true;
+        {
+            let mut st = self.state.lock();
+            st.force_battery_check = true;
+            st.force_private_dns_check = true;
+        }
         self.sync_from_snapshot();
     }
 

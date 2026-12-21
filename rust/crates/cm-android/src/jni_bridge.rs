@@ -352,6 +352,34 @@ impl AndroidBridge {
             tracing::warn!(%err, "openSystemVpnSettings failed");
         }
     }
+
+    pub fn get_private_dns_mode(&self) -> i32 {
+        match self
+            .call_string_no_args("getPrivateDnsMode")
+            .ok()
+            .as_deref()
+            .map(str::trim)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("hostname") => 2,
+            Some("opportunistic") => 1,
+            _ => 0,
+        }
+    }
+
+    pub fn get_private_dns_specifier(&self) -> String {
+        self.call_string_no_args("getPrivateDnsSpecifier")
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    }
+
+    pub fn open_system_network_settings(&self) {
+        if let Err(err) = self.call_void_no_args("openSystemNetworkSettings") {
+            tracing::warn!(%err, "openSystemNetworkSettings failed");
+        }
+    }
 }
 
 pub struct AndroidVpnBackend {
@@ -484,6 +512,18 @@ impl PlatformActions for AndroidPlatformActions {
 
     fn open_system_vpn_settings(&self) {
         self.bridge.open_system_vpn_settings();
+    }
+
+    fn private_dns_mode(&self) -> i32 {
+        self.bridge.get_private_dns_mode()
+    }
+
+    fn private_dns_hostname(&self) -> String {
+        self.bridge.get_private_dns_specifier()
+    }
+
+    fn open_system_network_settings(&self) {
+        self.bridge.open_system_network_settings();
     }
 
     fn set_system_bars_dark(&self, is_dark: bool) {
