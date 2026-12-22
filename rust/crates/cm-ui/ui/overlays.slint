@@ -488,29 +488,125 @@ export component DiagnosticsOverlay inherits Rectangle {
                 height: Theme.tap-min;
                 vertical-stretch: 0;
                 spacing: 6px;
-                MacaronChip {
-                    text: I18n.filter-all;
-                    active: root.log-filter == 0;
-                    hue: 4;
-                    clicked => { root.set-log-filter(0); }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: Theme.radius-chip;
+                    border-width: 1.5px;
+                    background: root.log-filter == 0 ? Theme.lavender-bg : Theme.bg-bar;
+                    border-color: root.log-filter == 0 ? Theme.lavender-border : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "log-filter-all";
+                    accessible-action-default => { root.set-log-filter(0); }
+                    TouchArea { clicked => { root.set-log-filter(0); } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.filter-all;
+                        font-size: 11.5px;
+                        font-weight: root.log-filter == 0 ? 700 : 500;
+                        color: root.log-filter == 0 ? Theme.lavender-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-                MacaronChip {
-                    text: "INFO";
-                    active: root.log-filter == 1;
-                    hue: 1;
-                    clicked => { root.set-log-filter(1); }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: Theme.radius-chip;
+                    border-width: 1.5px;
+                    background: root.log-filter == 4 ? Theme.mint-bg : Theme.bg-bar;
+                    border-color: root.log-filter == 4 ? Theme.mint-border : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "log-filter-debug";
+                    accessible-action-default => { root.set-log-filter(4); }
+                    TouchArea { clicked => { root.set-log-filter(4); } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "DEBUG";
+                        font-size: 11.5px;
+                        font-weight: root.log-filter == 4 ? 700 : 500;
+                        color: root.log-filter == 4 ? Theme.mint-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-                MacaronChip {
-                    text: "WARN";
-                    active: root.log-filter == 2;
-                    hue: 2;
-                    clicked => { root.set-log-filter(2); }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: Theme.radius-chip;
+                    border-width: 1.5px;
+                    background: root.log-filter == 1 ? Theme.sky-bg : Theme.bg-bar;
+                    border-color: root.log-filter == 1 ? Theme.sky-border : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "log-filter-info";
+                    accessible-action-default => { root.set-log-filter(1); }
+                    TouchArea { clicked => { root.set-log-filter(1); } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "INFO";
+                        font-size: 11.5px;
+                        font-weight: root.log-filter == 1 ? 700 : 500;
+                        color: root.log-filter == 1 ? Theme.sky-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
-                MacaronChip {
-                    text: "ERR";
-                    active: root.log-filter == 3;
-                    hue: 3;
-                    clicked => { root.set-log-filter(3); }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: Theme.radius-chip;
+                    border-width: 1.5px;
+                    background: root.log-filter == 2 ? Theme.peach-bg : Theme.bg-bar;
+                    border-color: root.log-filter == 2 ? Theme.peach-border : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "log-filter-warn";
+                    accessible-action-default => { root.set-log-filter(2); }
+                    TouchArea { clicked => { root.set-log-filter(2); } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "WARN";
+                        font-size: 11.5px;
+                        font-weight: root.log-filter == 2 ? 700 : 500;
+                        color: root.log-filter == 2 ? Theme.peach-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: Theme.radius-chip;
+                    border-width: 1.5px;
+                    background: root.log-filter == 3 ? Theme.sakura-bg : Theme.bg-bar;
+                    border-color: root.log-filter == 3 ? Theme.sakura-border : Theme.border-subtle;
+                    accessible-role: button;
+                    accessible-label: "log-filter-err";
+                    accessible-action-default => { root.set-log-filter(3); }
+                    TouchArea { clicked => { root.set-log-filter(3); } }
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: "ERR";
+                        font-size: 11.5px;
+                        font-weight: root.log-filter == 3 ? 700 : 500;
+                        color: root.log-filter == 3 ? Theme.sakura-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
                 }
             }
 

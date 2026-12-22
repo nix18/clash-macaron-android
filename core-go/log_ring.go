@@ -9,7 +9,11 @@ import (
 	"time"
 )
 
-const maxBufferedKernelLogs = 250
+const (
+	defaultBufferedKernelLogs = 250
+	minBufferedKernelLogs     = 100
+	maxBufferedKernelLogsCap  = 2000
+)
 
 type bufferedLogEntry struct {
 	Time    string `json:"time"`
@@ -28,10 +32,88 @@ type logRingBuffer struct {
 	seq     uint64
 	head    int
 	count   int
-	entries [maxBufferedKernelLogs]bufferedLogEntry
+	cap     int
+	entries []bufferedLogEntry
 }
 
-var globalLogRing = &logRingBuffer{}
+var globalLogRing = newLogRingBuffer(defaultBufferedKernelLogs)
+
+func clampLogCapacity(capacity int) int {
+	if capacity < minBufferedKernelLogs {
+		return minBufferedKernelLogs
+	}
+	if capacity > maxBufferedKernelLogsCap {
+		return maxBufferedKernelLogsCap
+	}
+	return capacity
+}
+
+func newLogRingBuffer(capacity int) *logRingBuffer {
+	c := clampLogCapacity(capacity)
+	return &logRingBuffer{
+		cap:     c,
+		entries: make([]bufferedLogEntry, c),
+	}
+}
+
+func (r *logRingBuffer) ensureInitLocked() {
+	if r.cap <= 0 || len(r.entries) != r.cap {
+		r.cap = defaultBufferedKernelLogs
+		r.entries = make([]bufferedLogEntry, r.cap)
+		r.head = 0
+		r.count = 0
+	}
+}
+
+func (r *logRingBuffer) snapshotEntriesLocked() []bufferedLogEntry {
+	if r.count <= 0 {
+		return nil
+	}
+	logs := make([]bufferedLogEntry, r.count)
+	first := r.cap - r.head
+	if first >= r.count {
+		copy(logs, r.entries[r.head:r.head+r.count])
+	} else {
+		copy(logs, r.entries[r.head:])
+		copy(logs[first:], r.entries[:r.count-first])
+	}
+	return logs
+}
+
+func (r *logRingBuffer) Capacity() int {
+	r.mu.Lock()
+	r.ensureInitLocked()
+	c := r.cap
+	r.mu.Unlock()
+	return c
+}
+
+func (r *logRingBuffer) SetCapacity(newCapacity int) int {
+	target := clampLogCapacity(newCapacity)
+	r.mu.Lock()
+	r.ensureInitLocked()
+	if target == r.cap {
+		r.mu.Unlock()
+		return target
+	}
+	ordered := r.snapshotEntriesLocked()
+	trimmed := false
+	if len(ordered) > target {
+		ordered = ordered[len(ordered)-target:]
+		trimmed = true
+	}
+	next := make([]bufferedLogEntry, target)
+	copy(next, ordered)
+	r.entries = next
+	r.cap = target
+	r.head = 0
+	r.count = len(ordered)
+	if trimmed {
+		r.seq++
+	}
+	r.mu.Unlock()
+	return target
+}
 
 func (r *logRingBuffer) Push(levelType, payload string) {
 	trimmed := strings.TrimSpace(payload)
@@ -49,22 +131,24 @@ func (r *logRingBuffer) Push(levelType, payload string) {
 	}
 
 	r.mu.Lock()
+	r.ensureInitLocked()
 	r.seq++
-	if r.count < maxBufferedKernelLogs {
-		idx := (r.head + r.count) % maxBufferedKernelLogs
+	if r.count < r.cap {
+		idx := (r.head + r.count) % r.cap
 		r.entries[idx] = entry
 		r.count++
 	} else {
 		r.entries[r.head] = entry
-		r.head = (r.head + 1) % maxBufferedKernelLogs
+		r.head = (r.head + 1) % r.cap
 	}
 	r.mu.Unlock()
 }
 
 func (r *logRingBuffer) Reset() {
 	r.mu.Lock()
+	r.ensureInitLocked()
 	r.seq++
-	clear(r.entries[:])
+	clear(r.entries)
 	r.head = 0
 	r.count = 0
 	r.mu.Unlock()
@@ -83,6 +167,7 @@ func (r *logRingBuffer) MarshalSnapshotJSON() []byte {
 
 func (r *logRingBuffer) MarshalSnapshotSinceJSON(since uint64) []byte {
 	r.mu.Lock()
+	r.ensureInitLocked()
 	seq := r.seq
 	if since > 0 && since == seq {
 		r.mu.Unlock()
@@ -93,15 +178,9 @@ func (r *logRingBuffer) MarshalSnapshotSinceJSON(since uint64) []byte {
 		return b
 	}
 
-	logs := make([]bufferedLogEntry, r.count)
-	if r.count > 0 {
-		first := maxBufferedKernelLogs - r.head
-		if first >= r.count {
-			copy(logs, r.entries[r.head:r.head+r.count])
-		} else {
-			copy(logs, r.entries[r.head:])
-			copy(logs[first:], r.entries[:r.count-first])
-		}
+	logs := r.snapshotEntriesLocked()
+	if logs == nil {
+		logs = []bufferedLogEntry{}
 	}
 	r.mu.Unlock()
 

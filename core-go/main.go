@@ -76,12 +76,13 @@ func init() {
 
 func applyMihomoConfigPatch(body []byte) (int, []byte) {
 	var patch struct {
-		Mode        *string `json:"mode"`
-		LogLevel    *string `json:"log-level"`
-		AllowLan    *bool   `json:"allow-lan"`
-		BindAddress *string `json:"bind-address"`
-		MixedPort   *int    `json:"mixed-port"`
-		IPv6        *bool   `json:"ipv6"`
+		Mode          *string `json:"mode"`
+		LogLevel      *string `json:"log-level"`
+		LogMaxEntries *int    `json:"log-max-entries"`
+		AllowLan      *bool   `json:"allow-lan"`
+		BindAddress   *string `json:"bind-address"`
+		MixedPort     *int    `json:"mixed-port"`
+		IPv6          *bool   `json:"ipv6"`
 	}
 	if len(body) == 0 {
 		return 204, nil
@@ -117,12 +118,19 @@ func applyMihomoConfigPatch(body []byte) (int, []byte) {
 		}
 		parsedLevel = &lvl
 	}
+	if patch.LogMaxEntries != nil && *patch.LogMaxEntries <= 0 {
+		return 400, []byte(`{"message":"Invalid log-max-entries"}`)
+	}
 	if parsedMode != nil {
 		tunnel.SetMode(*parsedMode)
 		globalLogRing.Push("info", fmt.Sprintf("Outbound mode switched to %s", parsedMode.String()))
 	}
 	if parsedLevel != nil {
 		mlog.SetLevel(*parsedLevel)
+		globalLogRing.Push("info", fmt.Sprintf("Log level switched to %s", parsedLevel.String()))
+	}
+	if patch.LogMaxEntries != nil {
+		globalLogRing.SetCapacity(*patch.LogMaxEntries)
 	}
 	if patch.AllowLan != nil {
 		listener.SetAllowLan(*patch.AllowLan)

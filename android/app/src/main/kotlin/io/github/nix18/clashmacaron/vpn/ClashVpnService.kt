@@ -154,6 +154,12 @@ class ClashVpnService : VpnService() {
         @Volatile var losingDeadlineMs: Long = 0L,
     )
 
+    private class RankedUnderlying(
+        val networks: Array<Network>,
+        val dnsCsv: String,
+        val primaryLinkSignature: String,
+    )
+
     private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "clash-vpn-worker").apply { isDaemon = false }
     }
@@ -169,6 +175,7 @@ class ClashVpnService : VpnService() {
     private var preferredInitialNetwork: Network? = null
     private var lastPushedDnsCsv: String = ""
     private var lastAppliedUnderlyingIds: List<Long> = emptyList()
+    private var lastPrimaryLinkSignature: String = ""
 
     private val screenInteractive = AtomicBoolean(true)
     private val lastCoreGcElapsedMs = AtomicLong(0L)
@@ -483,7 +490,9 @@ class ClashVpnService : VpnService() {
             // Capture active non-VPN physical networks & DNS BEFORE builder.establish()
             // promotes the TUN interface to system activeNetwork, and seed Mihomo + Go
             // net.DefaultResolver BEFORE nativeStartCore() so provider/DNS lookups never stall.
-            val (initialUnderlying, initialDnsCsv) = captureInitialUnderlyingNetworksAndDns()
+            val initialRanked = captureInitialUnderlyingNetworksAndDns()
+            val initialUnderlying = initialRanked.networks
+            val initialDnsCsv = initialRanked.dnsCsv
             val bootstrapDnsCsv = initialDnsCsv.ifBlank { "223.5.5.5,119.29.29.29" }
             try {
                 ClashCoreBridge.nativeUpdateDns(bootstrapDnsCsv)
@@ -556,6 +565,7 @@ class ClashVpnService : VpnService() {
             isRunning = true
             if (destroyed.get()) return
             lastAppliedUnderlyingIds = initialUnderlying.map { it.networkHandle }
+            lastPrimaryLinkSignature = initialRanked.primaryLinkSignature
             if (initialDnsCsv.isNotEmpty() && initialDnsCsv != lastPushedDnsCsv) {
                 try {
                     ClashCoreBridge.nativeUpdateDns(initialDnsCsv)
@@ -991,8 +1001,8 @@ class ClashVpnService : VpnService() {
         return losingPenalty + foregroundBonus + activeBonus + transportScore + validatedBonus
     }
 
-    private fun captureInitialUnderlyingNetworksAndDns(): Pair<Array<Network>, String> {
-        val cm = connectivityManager ?: return Pair(emptyArray(), "")
+    private fun captureInitialUnderlyingNetworksAndDns(): RankedUnderlying {
+        val cm = connectivityManager ?: return RankedUnderlying(emptyArray(), "", "")
         return try {
             val candidates = LinkedHashMap<Network, TrackedNetwork>()
             val activeNet = cm.activeNetwork
@@ -1015,15 +1025,27 @@ class ClashVpnService : VpnService() {
             rankUnderlyingNetworksAndDns(cm, candidates, activeNonVpn)
         } catch (t: Throwable) {
             Log.w(TAG, "captureInitialUnderlyingNetworksAndDns failed", t)
-            Pair(emptyArray(), "")
+            RankedUnderlying(emptyArray(), "", "")
         }
+    }
+
+    private fun buildLinkSignature(net: Network, lp: LinkProperties?): String {
+        val ifaceName = lp?.interfaceName?.trim().orEmpty()
+        val addrs = lp?.linkAddresses
+            ?.mapNotNull { la -> la.address?.hostAddress?.substringBefore('%')?.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.distinct()
+            ?.sorted()
+            ?.joinToString(",")
+            .orEmpty()
+        return "${net.networkHandle}|$ifaceName|$addrs"
     }
 
     private fun rankUnderlyingNetworksAndDns(
         cm: ConnectivityManager,
         entries: Map<Network, TrackedNetwork>,
         activeNonVpn: Network?,
-    ): Pair<Array<Network>, String> {
+    ): RankedUnderlying {
         val nowMs = System.currentTimeMillis()
         val scored = mutableListOf<Triple<Int, Network, LinkProperties?>>()
         for ((net, tracked) in entries) {
@@ -1054,11 +1076,14 @@ class ClashVpnService : VpnService() {
                 }
             }
         }
-        return Pair(orderedNets, chosenDnsCsv)
+        val primarySignature = scored.firstOrNull()?.let { (_, net, lp) ->
+            buildLinkSignature(net, lp)
+        }.orEmpty()
+        return RankedUnderlying(orderedNets, chosenDnsCsv, primarySignature)
     }
 
     private fun registerNetworkCallback() {
-        unregisterNetworkCallback(resetLastDns = false)
+        unregisterNetworkCallback(resetTrackedState = false)
         val cm = connectivityManager ?: return
         seedUnderlyingNetworks(cm)
         val request = NetworkRequest.Builder()
@@ -1144,18 +1169,24 @@ class ClashVpnService : VpnService() {
         }
     }
 
-    private fun unregisterNetworkCallback(resetLastDns: Boolean = true) {
-        underlyingNetworks.clear()
-        preferredInitialNetwork = null
-        lastAppliedUnderlyingIds = emptyList()
-        if (resetLastDns) {
-            lastPushedDnsCsv = ""
-        }
-        val cb = networkCallback ?: return
+    private fun unregisterNetworkCallback(resetTrackedState: Boolean = true) {
+        val cb = networkCallback
         networkCallback = null
-        try {
-            connectivityManager?.unregisterNetworkCallback(cb)
-        } catch (_: Throwable) {
+        if (cb != null) {
+            try {
+                connectivityManager?.unregisterNetworkCallback(cb)
+            } catch (_: Throwable) {
+            }
+        }
+        underlyingNetworks.clear()
+        // Always clear preferredInitialNetwork after startup handoff so a degraded
+        // initial Wi-Fi/cellular link never retains a stale +25 bonus over a new
+        // foreground network.
+        preferredInitialNetwork = null
+        if (resetTrackedState) {
+            lastAppliedUnderlyingIds = emptyList()
+            lastPrimaryLinkSignature = ""
+            lastPushedDnsCsv = ""
         }
     }
 
@@ -1187,22 +1218,38 @@ class ClashVpnService : VpnService() {
             if (!isRunning || destroyed.get()) return@launch
             val cm = connectivityManager ?: return@launch
             val snapshot = LinkedHashMap(underlyingNetworks)
-            val (orderedNets, dnsCsv) = rankUnderlyingNetworksAndDns(cm, snapshot, preferredInitialNetwork)
+            val ranked = rankUnderlyingNetworksAndDns(cm, snapshot, preferredInitialNetwork)
 
-            val newIds = orderedNets.map { it.networkHandle }
+            val newIds = ranked.networks.map { it.networkHandle }
             if (newIds != lastAppliedUnderlyingIds) {
                 lastAppliedUnderlyingIds = newIds
                 try {
-                    setUnderlyingNetworks(if (orderedNets.isEmpty()) null else orderedNets)
+                    setUnderlyingNetworks(if (ranked.networks.isEmpty()) null else ranked.networks)
                 } catch (t: Throwable) {
                     Log.w(TAG, "setUnderlyingNetworks failed", t)
                 }
             }
 
-            if (dnsCsv.isNotEmpty() && dnsCsv != lastPushedDnsCsv) {
-                lastPushedDnsCsv = dnsCsv
+            val primaryLinkChanged = ranked.primaryLinkSignature != lastPrimaryLinkSignature
+            if (primaryLinkChanged) {
+                lastPrimaryLinkSignature = ranked.primaryLinkSignature
+            }
+
+            val dnsChanged = ranked.dnsCsv.isNotEmpty() && ranked.dnsCsv != lastPushedDnsCsv
+            // Always flush Mihomo interface cache & DNS sockets when the primary physical
+            // network or IP changes — even if the carrier DNS list stays identical (e.g.
+            // cellular PDP rebuild rmnet_data6 -> rmnet_data5 or airplane mode toggle).
+            if (dnsChanged || (primaryLinkChanged && ranked.networks.isNotEmpty())) {
+                val effectiveDnsCsv = ranked.dnsCsv.ifEmpty { lastPushedDnsCsv }
+                if (ranked.dnsCsv.isNotEmpty()) {
+                    lastPushedDnsCsv = ranked.dnsCsv
+                }
+                Log.i(
+                    TAG,
+                    "Refreshing core network state (primaryLinkChanged=$primaryLinkChanged, dnsChanged=$dnsChanged)",
+                )
                 try {
-                    ClashCoreBridge.nativeUpdateDns(dnsCsv)
+                    ClashCoreBridge.nativeUpdateDns(effectiveDnsCsv)
                 } catch (t: Throwable) {
                     Log.w(TAG, "nativeUpdateDns failed", t)
                 }

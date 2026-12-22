@@ -28,7 +28,6 @@ use std::time::{Duration, Instant};
 
 const BACK_DEBOUNCE_WINDOW: Duration = Duration::from_millis(200);
 const MAX_DISPLAY_RULES: usize = 400;
-const MAX_DISPLAY_LOGS: usize = 200;
 const PROXY_HEADER_ROW_H: f32 = 64.0;
 const PROXY_NODE_ROW_H: f32 = 60.0;
 const PROXY_ROW_SPACING: f32 = 8.0;
@@ -225,6 +224,10 @@ pub fn apply_appearance_and_config(window: &MainWindow, st: &mut UiLocalState) -
         window.set_delay_test_url_text(SharedString::from(delay_url.as_str()));
     }
     window.set_delay_test_concurrency(i32::from(st.effective_config.delay_test_concurrency));
+    window.set_log_level(SharedString::from(
+        st.effective_config.effective_log_level(),
+    ));
+    window.set_log_max_entries(st.effective_config.effective_log_max_entries() as i32);
 
     let port_str = st.effective_config.mixed_port.to_string();
     if window.get_mixed_port_text().as_str() != port_str {
@@ -544,19 +547,21 @@ fn build_connection_rows(snap: &UiSnapshot) -> Vec<ConnectionRowItem> {
 }
 
 fn build_log_rows(snap: &UiSnapshot, log_filter: i32) -> Vec<LogRowItem> {
+    let max_display = snap.app_config.effective_log_max_entries();
     snap.logs
         .iter()
         .rev()
         .filter(|entry| {
             let code = log_level_to_code(entry.level);
             match log_filter {
+                4 => code == 0,
                 1 => code >= 1,
                 2 => code >= 2,
                 3 => code >= 3,
                 _ => true,
             }
         })
-        .take(MAX_DISPLAY_LOGS)
+        .take(max_display)
         .map(|entry| LogRowItem {
             time: SharedString::from(&entry.time),
             level: SharedString::from(entry.level.as_str().to_ascii_uppercase()),
@@ -1996,6 +2001,40 @@ pub fn wire_callbacks(
                 mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
                     cfg.delay_test_concurrency = concurrency;
                 });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_log_level(move |raw| {
+            if let Some(w) = weak.upgrade() {
+                let normalized = cm_types::normalize_log_level(raw.as_str()).to_string();
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.log_level = normalized;
+                });
+            }
+        });
+    }
+
+    {
+        let weak = window.as_weak();
+        let ctrl = Arc::clone(&controller);
+        let platform = Arc::clone(&platform);
+        let state = Arc::clone(&state);
+        window.on_set_log_max_entries(move |raw| {
+            if let Some(w) = weak.upgrade() {
+                let clamped = cm_types::clamp_log_max_entries(raw.max(0) as u32);
+                mutate_app_config(&w, &ctrl, platform.as_ref(), &state, |cfg| {
+                    cfg.log_max_entries = clamped;
+                });
+                {
+                    let mut st = state.lock();
+                    st.log_view_rev = st.log_view_rev.wrapping_add(1);
+                }
             }
         });
     }

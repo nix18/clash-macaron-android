@@ -1,4 +1,4 @@
-// Tab 3: Settings — Per-App Proxy, VPN & Network, Appearance & Language, Diagnostics & About
+// Tab 3: Settings — 3-Category Segmented IA (Network | Test & Logs | General & About)
 
 import { Theme } from "theme.slint";
 import { I18n } from "i18n.slint";
@@ -6,6 +6,7 @@ import { MacaronCard, MacaronBadge, MacaronButton, MacaronSwitch, MacaronLineEdi
 import { MacaronMascot, IconApps, IconActivity, IconBolt, IconSettings, IconRefresh, IconArrowDown, IconShield } from "icons.slint";
 
 export component TabSettings inherits Rectangle {
+    in-out property <int> sub-tab: 0; // 0=Network, 1=Test & Logs, 2=General & About
     in property <int> per-app-mode: 0; // 0=All, 1=Allowlist, 2=Disallowlist
     in property <int> per-app-selected-count: 0;
     in property <int> installed-app-count: 0;
@@ -26,13 +27,16 @@ export component TabSettings inherits Rectangle {
     in-out property <string> delay-test-url-text: "https://www.gstatic.com/generate_204";
     in-out property <int> delay-test-concurrency: 8; // 4, 8, 16, 32
 
+    in property <string> log-level: "info"; // debug, info, warning, error
+    in property <int> log-max-entries: 250; // 250, 500, 1000, 2000
+
     in property <int> theme-mode: 0; // 0=System, 1=Light, 2=Dark
     in property <string> language-code: "zh-CN";
     in property <bool> reduce-animations: false;
 
     in property <int> active-connection-count: 0;
     in property <int> log-count: 0;
-    in property <string> app-version: "0.1.12";
+    in property <string> app-version: "0.1.13";
     in property <string> core-version: "";
     in property <bool> auto-check-update: true;
     in property <int> update-check-interval-hours: 12;
@@ -57,6 +61,8 @@ export component TabSettings inherits Rectangle {
     callback set-delay-test-method(int);
     callback set-delay-test-url(string);
     callback set-delay-test-concurrency(int);
+    callback set-log-level(string);
+    callback set-log-max-entries(int);
     callback set-theme-mode(int);
     callback set-language(string);
     callback set-reduce-animations(bool);
@@ -69,39 +75,253 @@ export component TabSettings inherits Rectangle {
 
     background: transparent;
 
-    Flickable {
+    VerticalLayout {
         width: 100%;
         height: 100%;
-        content-width: self.width;
-        content-height: settings-col.preferred-height;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
 
-        settings-col := VerticalLayout {
-            width: parent.width;
-            padding-left: 16px;
-            padding-right: 16px;
-            padding-top: 8px;
-            padding-bottom: 24px;
-            spacing: 14px;
+        // 3-Category Segmented Navigation Bar (Network | Test & Logs | General)
+        Rectangle {
+            height: 48px;
+            border-radius: Theme.radius-pill;
+            background: Theme.bg-bar;
+            border-width: 1px;
+            border-color: Theme.border-subtle;
 
-            // 1. Per-App Proxy Card
-            MacaronCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 10px;
+            HorizontalLayout {
+                padding: 3px;
+                spacing: 4px;
 
-                    HorizontalLayout {
-                        alignment: space-between;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: 10px;
+                    background: root.sub-tab == 0 ? Theme.bg-card : transparent;
+                    border-width: root.sub-tab == 0 ? 1px : 0px;
+                    border-color: Theme.border-subtle;
+
+                    accessible-role: tab;
+                    accessible-label: "subtab-settings-network";
+                    accessible-action-default => { root.sub-tab = 0; }
+
+                    TouchArea { clicked => { root.sub-tab = 0; } }
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-settings-network;
+                        font-size: 12.5px;
+                        font-weight: root.sub-tab == 0 ? 700 : 500;
+                        color: root.sub-tab == 0 ? Theme.sky-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: 10px;
+                    background: root.sub-tab == 1 ? Theme.bg-card : transparent;
+                    border-width: root.sub-tab == 1 ? 1px : 0px;
+                    border-color: Theme.border-subtle;
+
+                    accessible-role: tab;
+                    accessible-label: "subtab-settings-tools";
+                    accessible-action-default => { root.sub-tab = 1; }
+
+                    TouchArea { clicked => { root.sub-tab = 1; } }
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-settings-tools;
+                        font-size: 12.5px;
+                        font-weight: root.sub-tab == 1 ? 700 : 500;
+                        color: root.sub-tab == 1 ? Theme.mint-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    border-radius: 10px;
+                    background: root.sub-tab == 2 ? Theme.bg-card : transparent;
+                    border-width: root.sub-tab == 2 ? 1px : 0px;
+                    border-color: Theme.border-subtle;
+
+                    accessible-role: tab;
+                    accessible-label: "subtab-settings-general";
+                    accessible-action-default => { root.sub-tab = 2; }
+
+                    TouchArea { clicked => { root.sub-tab = 2; } }
+
+                    Text {
+                        width: 100%;
+                        height: 100%;
+                        text: I18n.seg-settings-general;
+                        font-size: 12.5px;
+                        font-weight: root.sub-tab == 2 ? 700 : 500;
+                        color: root.sub-tab == 2 ? Theme.lavender-fg : Theme.text-secondary;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        // Sub-Tab 0: Network & Proxy (Per-App, VPN & Network, Background Keep-Alive)
+        if (root.sub-tab == 0) : Flickable {
+            vertical-stretch: 1;
+            min-height: 0px;
+            content-width: self.width;
+            content-height: network-col.preferred-height;
+
+            network-col := VerticalLayout {
+                width: parent.width;
+                padding-bottom: 16px;
+                spacing: 12px;
+
+                // 1. Per-App Proxy Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    IconApps {
+                                        size: 16px;
+                                        color: Theme.lavender-fg;
+                                    }
+                                }
+                                Text {
+                                    text: I18n.per-app-title;
+                                    font-size: 13.5px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            MacaronBadge {
+                                text: "" + root.per-app-selected-count + " / " + root.installed-app-count;
+                                hue: 4;
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.per-app-mode == 0 ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.per-app-mode == 0 ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-per-app-all";
+                                accessible-action-default => { root.set-per-app-mode(0); }
+                                TouchArea { clicked => { root.set-per-app-mode(0); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.per-app-all;
+                                    font-size: 12px;
+                                    font-weight: root.per-app-mode == 0 ? 700 : 500;
+                                    color: root.per-app-mode == 0 ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.per-app-mode == 1 ? Theme.sky-bg : Theme.bg-bar;
+                                border-color: root.per-app-mode == 1 ? Theme.sky-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-per-app-allow";
+                                accessible-action-default => { root.set-per-app-mode(1); }
+                                TouchArea { clicked => { root.set-per-app-mode(1); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.per-app-allow;
+                                    font-size: 12px;
+                                    font-weight: root.per-app-mode == 1 ? 700 : 500;
+                                    color: root.per-app-mode == 1 ? Theme.sky-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.per-app-mode == 2 ? Theme.peach-bg : Theme.bg-bar;
+                                border-color: root.per-app-mode == 2 ? Theme.peach-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-per-app-disallow";
+                                accessible-action-default => { root.set-per-app-mode(2); }
+                                TouchArea { clicked => { root.set-per-app-mode(2); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.per-app-disallow;
+                                    font-size: 12px;
+                                    font-weight: root.per-app-mode == 2 ? 700 : 500;
+                                    color: root.per-app-mode == 2 ? Theme.peach-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        MacaronButton {
+                            text: I18n.btn-manage-apps;
+                            style: 1;
+                            acc-label: "btn-open-per-app-picker";
+                            clicked => { root.open-per-app-picker(); }
+                        }
+                    }
+                }
+
+                // 2. VPN & Network Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+
                         HorizontalLayout {
                             spacing: 6px;
                             VerticalLayout {
                                 alignment: center;
-                                IconApps {
+                                IconSettings {
                                     size: 16px;
-                                    color: Theme.lavender-fg;
+                                    color: Theme.sky-fg;
                                 }
                             }
                             Text {
-                                text: I18n.per-app-title;
+                                text: I18n.vpn-network-title;
                                 font-size: 13.5px;
                                 font-weight: 700;
                                 color: Theme.text-primary;
@@ -109,1167 +329,1354 @@ export component TabSettings inherits Rectangle {
                             }
                         }
 
-                        MacaronBadge {
-                            text: "" + root.per-app-selected-count + " / " + root.installed-app-count;
-                            hue: 4;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-
-                        Rectangle {
-                            horizontal-stretch: 1;
+                        HorizontalLayout {
                             min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.per-app-mode == 0 ? Theme.mint-bg : Theme.bg-bar;
-                            border-color: root.per-app-mode == 0 ? Theme.mint-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-per-app-all";
-                            accessible-action-default => { root.set-per-app-mode(0); }
-                            TouchArea { clicked => { root.set-per-app-mode(0); } }
+                            alignment: space-between;
                             Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.per-app-all;
-                                font-size: 12px;
-                                font-weight: root.per-app-mode == 0 ? 700 : 500;
-                                color: root.per-app-mode == 0 ? Theme.mint-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
+                                text: I18n.opt-bypass-lan;
+                                font-size: 13px;
+                                color: Theme.text-primary;
                                 vertical-alignment: center;
                             }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.per-app-mode == 1 ? Theme.sky-bg : Theme.bg-bar;
-                            border-color: root.per-app-mode == 1 ? Theme.sky-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-per-app-allow";
-                            accessible-action-default => { root.set-per-app-mode(1); }
-                            TouchArea { clicked => { root.set-per-app-mode(1); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.per-app-allow;
-                                font-size: 12px;
-                                font-weight: root.per-app-mode == 1 ? 700 : 500;
-                                color: root.per-app-mode == 1 ? Theme.sky-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
+                            MacaronSwitch {
+                                checked: root.bypass-lan;
+                                acc-label: "switch-bypass-lan";
+                                toggled(v) => { root.set-bypass-lan(v); }
                             }
                         }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.per-app-mode == 2 ? Theme.peach-bg : Theme.bg-bar;
-                            border-color: root.per-app-mode == 2 ? Theme.peach-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-per-app-disallow";
-                            accessible-action-default => { root.set-per-app-mode(2); }
-                            TouchArea { clicked => { root.set-per-app-mode(2); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.per-app-disallow;
-                                font-size: 12px;
-                                font-weight: root.per-app-mode == 2 ? 700 : 500;
-                                color: root.per-app-mode == 2 ? Theme.peach-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    MacaronButton {
-                        text: I18n.btn-manage-apps;
-                        style: 1;
-                        acc-label: "btn-open-per-app-picker";
-                        clicked => { root.open-per-app-picker(); }
-                    }
-                }
-            }
-
-            // 2. Latency Test Card
-            MacaronCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 10px;
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            IconBolt {
-                                size: 16px;
-                                color: Theme.mint-fg;
-                            }
-                        }
-                        Text {
-                            text: I18n.delay-test-title;
-                            font-size: 13.5px;
-                            font-weight: 700;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    Text {
-                        text: I18n.delay-test-method-label;
-                        font-size: 12.5px;
-                        font-weight: 600;
-                        color: Theme.text-secondary;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-method == 0 ? Theme.mint-bg : Theme.bg-bar;
-                            border-color: root.delay-test-method == 0 ? Theme.mint-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-method-url";
-                            accessible-action-default => { root.set-delay-test-method(0); }
-                            TouchArea { clicked => { root.set-delay-test-method(0); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.delay-method-url;
-                                font-size: 12px;
-                                font-weight: root.delay-test-method == 0 ? 700 : 500;
-                                color: root.delay-test-method == 0 ? Theme.mint-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-method == 1 ? Theme.sky-bg : Theme.bg-bar;
-                            border-color: root.delay-test-method == 1 ? Theme.sky-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-method-tcping";
-                            accessible-action-default => { root.set-delay-test-method(1); }
-                            TouchArea { clicked => { root.set-delay-test-method(1); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.delay-method-tcping;
-                                font-size: 12px;
-                                font-weight: root.delay-test-method == 1 ? 700 : 500;
-                                color: root.delay-test-method == 1 ? Theme.sky-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-method == 2 ? Theme.peach-bg : Theme.bg-bar;
-                            border-color: root.delay-test-method == 2 ? Theme.peach-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-method-ping";
-                            accessible-action-default => { root.set-delay-test-method(2); }
-                            TouchArea { clicked => { root.set-delay-test-method(2); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.delay-method-ping;
-                                font-size: 12px;
-                                font-weight: root.delay-test-method == 2 ? 700 : 500;
-                                color: root.delay-test-method == 2 ? Theme.peach-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                        }
-                    }
-
-                    if (root.delay-test-method == 0) : VerticalLayout {
-                        spacing: 8px;
 
                         HorizontalLayout {
+                            min-height: Theme.tap-min;
+                            alignment: space-between;
+                            Text {
+                                text: I18n.opt-allow-bypass;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            MacaronSwitch {
+                                checked: root.allow-bypass;
+                                acc-label: "switch-allow-bypass";
+                                toggled(v) => { root.set-allow-bypass(v); }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.allow-bypass-hint;
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+
+                        HorizontalLayout {
+                            min-height: Theme.tap-min;
+                            alignment: space-between;
+                            Text {
+                                text: I18n.opt-ipv6;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            MacaronSwitch {
+                                checked: root.ipv6;
+                                acc-label: "switch-ipv6";
+                                toggled(v) => { root.set-ipv6(v); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            min-height: Theme.tap-min;
                             spacing: 8px;
                             alignment: space-between;
-
                             Text {
                                 horizontal-stretch: 1;
                                 min-width: 0px;
-                                text: I18n.delay-test-url-label;
-                                font-size: 12.5px;
-                                font-weight: 600;
-                                color: Theme.text-secondary;
+                                text: I18n.opt-private-dns-status;
+                                font-size: 13px;
+                                color: Theme.text-primary;
                                 vertical-alignment: center;
                                 overflow: elide;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                MacaronBadge {
+                                    text: root.private-dns-mode == 0 ? I18n.private-dns-status-off
+                                        : root.private-dns-mode == 2 ? I18n.private-dns-status-strict
+                                        : I18n.private-dns-status-auto;
+                                    hue: root.private-dns-mode == 0 ? 0
+                                        : root.private-dns-mode == 2 ? 3
+                                        : 2;
+                                }
+                            }
+                        }
+
+                        if (root.private-dns-mode > 0) : Text {
+                            text: root.private-dns-mode == 2 && root.private-dns-hostname != ""
+                                ? (root.private-dns-hostname + " · " + I18n.private-dns-banner-desc)
+                                : I18n.private-dns-banner-desc;
+                            font-size: 11px;
+                            color: root.private-dns-mode == 2 ? Theme.sakura-fg : Theme.peach-fg;
+                            wrap: word-wrap;
+                        }
+
+                        if (root.private-dns-mode > 0) : MacaronButton {
+                            text: I18n.btn-open-private-dns;
+                            style: 2;
+                            acc-label: "btn-settings-private-dns";
+                            clicked => { root.open-private-dns-settings(); }
+                        }
+
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border-subtle;
+                        }
+
+                        HorizontalLayout {
+                            min-height: Theme.tap-min;
+                            alignment: space-between;
+                            Text {
+                                text: I18n.opt-allow-lan;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            MacaronSwitch {
+                                checked: root.allow-lan;
+                                acc-label: "switch-allow-lan";
+                                toggled(v) => { root.set-allow-lan(v); }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            padding-top: 4px;
+
+                            Text {
+                                text: I18n.opt-mixed-port;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+
+                            MacaronLineEdit {
+                                horizontal-stretch: 1;
+                                text <=> root.mixed-port-text;
+                                placeholder-text: "7890";
+                                show-clear: false;
+                                acc-label: "input-mixed-port";
+                                accepted(v) => { root.set-mixed-port(v); }
                             }
 
                             MacaronButton {
                                 text: I18n.btn-apply;
                                 style: 2;
-                                acc-label: "btn-apply-delay-test-url";
-                                clicked => { root.set-delay-test-url(root.delay-test-url-text); }
+                                acc-label: "btn-apply-mixed-port";
+                                clicked => { root.set-mixed-port(root.mixed-port-text); }
                             }
                         }
+                    }
+                }
 
-                        MacaronLineEdit {
-                            auto-expand: true;
-                            text <=> root.delay-test-url-text;
-                            placeholder-text: "https://www.gstatic.com/generate_204";
-                            show-clear: true;
-                            acc-label: "input-delay-test-url";
-                            accepted(v) => { root.set-delay-test-url(v); }
-                        }
+                // 3. Background Keep-Alive & System Integration Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
 
                         HorizontalLayout {
                             spacing: 6px;
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-bg : Theme.bg-bar;
-                                border-color: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "delay-url-preset-google";
-                                accessible-action-default => { root.set-delay-test-url("https://www.gstatic.com/generate_204"); }
-                                TouchArea { clicked => { root.set-delay-test-url("https://www.gstatic.com/generate_204"); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: I18n.delay-url-preset-google;
-                                    font-size: 12px;
-                                    font-weight: root.delay-test-url == "https://www.gstatic.com/generate_204" ? 700 : 500;
-                                    color: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    overflow: elide;
+                            VerticalLayout {
+                                alignment: center;
+                                IconShield {
+                                    size: 16px;
+                                    color: Theme.mint-fg;
                                 }
                             }
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-bg : Theme.bg-bar;
-                                border-color: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "delay-url-preset-cloudflare";
-                                accessible-action-default => { root.set-delay-test-url("https://cp.cloudflare.com/generate_204"); }
-                                TouchArea { clicked => { root.set-delay-test-url("https://cp.cloudflare.com/generate_204"); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: I18n.delay-url-preset-cloudflare;
-                                    font-size: 12px;
-                                    font-weight: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? 700 : 500;
-                                    color: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-bg : Theme.bg-bar;
-                                border-color: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "delay-url-preset-apple";
-                                accessible-action-default => { root.set-delay-test-url("http://captive.apple.com/hotspot-detect.html"); }
-                                TouchArea { clicked => { root.set-delay-test-url("http://captive.apple.com/hotspot-detect.html"); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: I18n.delay-url-preset-apple;
-                                    font-size: 12px;
-                                    font-weight: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? 700 : 500;
-                                    color: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: I18n.delay-test-concurrency-label;
-                        font-size: 12.5px;
-                        font-weight: 600;
-                        color: Theme.text-secondary;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 6px;
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-concurrency == 4 ? Theme.lavender-bg : Theme.bg-bar;
-                            border-color: root.delay-test-concurrency == 4 ? Theme.lavender-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-concurrency-4";
-                            accessible-action-default => { root.set-delay-test-concurrency(4); }
-                            TouchArea { clicked => { root.set-delay-test-concurrency(4); } }
                             Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "4";
-                                font-size: 12px;
-                                font-weight: root.delay-test-concurrency == 4 ? 700 : 500;
-                                color: root.delay-test-concurrency == 4 ? Theme.lavender-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
+                                text: I18n.keep-alive-title;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
                                 vertical-alignment: center;
                             }
                         }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-concurrency == 8 ? Theme.lavender-bg : Theme.bg-bar;
-                            border-color: root.delay-test-concurrency == 8 ? Theme.lavender-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-concurrency-8";
-                            accessible-action-default => { root.set-delay-test-concurrency(8); }
-                            TouchArea { clicked => { root.set-delay-test-concurrency(8); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "8";
-                                font-size: 12px;
-                                font-weight: root.delay-test-concurrency == 8 ? 700 : 500;
-                                color: root.delay-test-concurrency == 8 ? Theme.lavender-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-concurrency == 16 ? Theme.lavender-bg : Theme.bg-bar;
-                            border-color: root.delay-test-concurrency == 16 ? Theme.lavender-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-concurrency-16";
-                            accessible-action-default => { root.set-delay-test-concurrency(16); }
-                            TouchArea { clicked => { root.set-delay-test-concurrency(16); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "16";
-                                font-size: 12px;
-                                font-weight: root.delay-test-concurrency == 16 ? 700 : 500;
-                                color: root.delay-test-concurrency == 16 ? Theme.lavender-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.delay-test-concurrency == 32 ? Theme.lavender-bg : Theme.bg-bar;
-                            border-color: root.delay-test-concurrency == 32 ? Theme.lavender-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "delay-concurrency-32";
-                            accessible-action-default => { root.set-delay-test-concurrency(32); }
-                            TouchArea { clicked => { root.set-delay-test-concurrency(32); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "32";
-                                font-size: 12px;
-                                font-weight: root.delay-test-concurrency == 32 ? 700 : 500;
-                                color: root.delay-test-concurrency == 32 ? Theme.lavender-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    Text {
-                        text: I18n.delay-test-hint;
-                        font-size: 11px;
-                        color: Theme.text-muted;
-                        wrap: word-wrap;
-                    }
-                }
-            }
-
-            // 3. VPN & Network Card
-            MacaronCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 6px;
-
-                    HorizontalLayout {
-                        spacing: 6px;
-                        VerticalLayout {
-                            alignment: center;
-                            IconSettings {
-                                size: 16px;
-                                color: Theme.sky-fg;
-                            }
-                        }
-                        Text {
-                            text: I18n.vpn-network-title;
-                            font-size: 13.5px;
-                            font-weight: 700;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-bypass-lan;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.bypass-lan;
-                            acc-label: "switch-bypass-lan";
-                            toggled(v) => { root.set-bypass-lan(v); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-allow-bypass;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.allow-bypass;
-                            acc-label: "switch-allow-bypass";
-                            toggled(v) => { root.set-allow-bypass(v); }
-                        }
-                    }
-
-                    Text {
-                        text: I18n.allow-bypass-hint;
-                        font-size: 11px;
-                        color: Theme.text-muted;
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-ipv6;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.ipv6;
-                            acc-label: "switch-ipv6";
-                            toggled(v) => { root.set-ipv6(v); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-boot-autostart;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.auto-connect-on-boot;
-                            acc-label: "switch-boot-autostart";
-                            toggled(v) => { root.set-auto-connect-on-boot(v); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-hide-from-recents;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.hide-from-recents;
-                            acc-label: "switch-hide-from-recents";
-                            toggled(v) => { root.set-hide-from-recents(v); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        spacing: 8px;
-                        alignment: space-between;
 
                         HorizontalLayout {
-                            spacing: 8px;
+                            min-height: Theme.tap-min;
+                            alignment: space-between;
                             Text {
-                                text: I18n.label-battery-opt;
+                                text: I18n.opt-boot-autostart;
                                 font-size: 13px;
                                 color: Theme.text-primary;
                                 vertical-alignment: center;
                             }
-                            VerticalLayout {
-                                alignment: center;
-                                MacaronBadge {
-                                    text: root.battery-exempt ? I18n.status-battery-exempt : I18n.status-battery-restricted;
-                                    hue: root.battery-exempt ? 0 : 2;
-                                }
+                            MacaronSwitch {
+                                checked: root.auto-connect-on-boot;
+                                acc-label: "switch-boot-autostart";
+                                toggled(v) => { root.set-auto-connect-on-boot(v); }
                             }
-                        }
-
-                        if (!root.battery-exempt) : MacaronButton {
-                            text: I18n.btn-battery-allow;
-                            style: 4;
-                            acc-label: "btn-battery-exemption";
-                            clicked => { root.request-battery-exemption(); }
-                        }
-                    }
-
-                    MacaronButton {
-                        text: I18n.btn-system-vpn-settings;
-                        style: 1;
-                        acc-label: "btn-system-vpn-settings";
-                        clicked => { root.open-system-vpn-settings(); }
-                        IconShield {
-                            size: 15px;
-                            color: Theme.lavender-fg;
-                        }
-                    }
-
-                    Text {
-                        text: I18n.keep-alive-hint;
-                        font-size: 11px;
-                        color: Theme.text-muted;
-                        wrap: word-wrap;
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        spacing: 8px;
-                        alignment: space-between;
-                        Text {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            text: I18n.opt-private-dns-status;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                            overflow: elide;
-                        }
-                        VerticalLayout {
-                            alignment: center;
-                            MacaronBadge {
-                                text: root.private-dns-mode == 0 ? I18n.private-dns-status-off
-                                    : root.private-dns-mode == 2 ? I18n.private-dns-status-strict
-                                    : I18n.private-dns-status-auto;
-                                hue: root.private-dns-mode == 0 ? 0
-                                    : root.private-dns-mode == 2 ? 3
-                                    : 2;
-                            }
-                        }
-                    }
-
-                    if (root.private-dns-mode > 0) : Text {
-                        text: root.private-dns-mode == 2 && root.private-dns-hostname != ""
-                            ? (root.private-dns-hostname + " · " + I18n.private-dns-banner-desc)
-                            : I18n.private-dns-banner-desc;
-                        font-size: 11px;
-                        color: root.private-dns-mode == 2 ? Theme.sakura-fg : Theme.peach-fg;
-                        wrap: word-wrap;
-                    }
-
-                    if (root.private-dns-mode > 0) : MacaronButton {
-                        text: I18n.btn-open-private-dns;
-                        style: 2;
-                        acc-label: "btn-settings-private-dns";
-                        clicked => { root.open-private-dns-settings(); }
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.border-subtle;
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-allow-lan;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.allow-lan;
-                            acc-label: "switch-allow-lan";
-                            toggled(v) => { root.set-allow-lan(v); }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        spacing: 8px;
-                        padding-top: 4px;
-
-                        Text {
-                            text: I18n.opt-mixed-port;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-
-                        MacaronLineEdit {
-                            horizontal-stretch: 1;
-                            text <=> root.mixed-port-text;
-                            placeholder-text: "7890";
-                            show-clear: false;
-                            acc-label: "input-mixed-port";
-                            accepted(v) => { root.set-mixed-port(v); }
-                        }
-
-                        MacaronButton {
-                            text: I18n.btn-apply;
-                            style: 2;
-                            acc-label: "btn-apply-mixed-port";
-                            clicked => { root.set-mixed-port(root.mixed-port-text); }
-                        }
-                    }
-                }
-            }
-
-            // 4. Appearance & Language Card
-            MacaronCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 10px;
-
-                    Text {
-                        text: I18n.appearance-title;
-                        font-size: 13.5px;
-                        font-weight: 700;
-                        color: Theme.text-primary;
-                    }
-
-                    // Theme 3-way selector
-                    HorizontalLayout {
-                        spacing: 6px;
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.theme-mode == 0 ? Theme.lavender-bg : Theme.bg-bar;
-                            border-color: root.theme-mode == 0 ? Theme.lavender-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-theme-system";
-                            accessible-action-default => { root.set-theme-mode(0); }
-                            TouchArea { clicked => { root.set-theme-mode(0); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.theme-system;
-                                font-size: 12px;
-                                font-weight: root.theme-mode == 0 ? 700 : 500;
-                                color: root.theme-mode == 0 ? Theme.lavender-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.theme-mode == 1 ? Theme.peach-bg : Theme.bg-bar;
-                            border-color: root.theme-mode == 1 ? Theme.peach-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-theme-light";
-                            accessible-action-default => { root.set-theme-mode(1); }
-                            TouchArea { clicked => { root.set-theme-mode(1); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.theme-light;
-                                font-size: 12px;
-                                font-weight: root.theme-mode == 1 ? 700 : 500;
-                                color: root.theme-mode == 1 ? Theme.peach-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.theme-mode == 2 ? Theme.sky-bg : Theme.bg-bar;
-                            border-color: root.theme-mode == 2 ? Theme.sky-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-theme-dark";
-                            accessible-action-default => { root.set-theme-mode(2); }
-                            TouchArea { clicked => { root.set-theme-mode(2); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: I18n.theme-dark;
-                                font-size: 12px;
-                                font-weight: root.theme-mode == 2 ? 700 : 500;
-                                color: root.theme-mode == 2 ? Theme.sky-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    // Language 3-way selector
-                    HorizontalLayout {
-                        spacing: 6px;
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.language-code == "zh-CN" ? Theme.mint-bg : Theme.bg-bar;
-                            border-color: root.language-code == "zh-CN" ? Theme.mint-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-lang-zh";
-                            accessible-action-default => { root.set-language("zh-CN"); }
-                            TouchArea { clicked => { root.set-language("zh-CN"); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "简体中文";
-                                font-size: 12px;
-                                font-weight: root.language-code == "zh-CN" ? 700 : 500;
-                                color: root.language-code == "zh-CN" ? Theme.mint-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.language-code == "en" ? Theme.mint-bg : Theme.bg-bar;
-                            border-color: root.language-code == "en" ? Theme.mint-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-lang-en";
-                            accessible-action-default => { root.set-language("en"); }
-                            TouchArea { clicked => { root.set-language("en"); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "English";
-                                font-size: 12px;
-                                font-weight: root.language-code == "en" ? 700 : 500;
-                                color: root.language-code == "en" ? Theme.mint-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            min-height: Theme.tap-min;
-                            border-radius: Theme.radius-chip;
-                            border-width: 1.5px;
-                            background: root.language-code == "ja" ? Theme.mint-bg : Theme.bg-bar;
-                            border-color: root.language-code == "ja" ? Theme.mint-border : Theme.border-subtle;
-                            accessible-role: button;
-                            accessible-label: "btn-lang-ja";
-                            accessible-action-default => { root.set-language("ja"); }
-                            TouchArea { clicked => { root.set-language("ja"); } }
-                            Text {
-                                width: 100%;
-                                height: 100%;
-                                text: "日本語";
-                                font-size: 12px;
-                                font-weight: root.language-code == "ja" ? 700 : 500;
-                                color: root.language-code == "ja" ? Theme.mint-fg : Theme.text-secondary;
-                                horizontal-alignment: center;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    HorizontalLayout {
-                        min-height: Theme.tap-min;
-                        alignment: space-between;
-                        Text {
-                            text: I18n.opt-reduce-anim;
-                            font-size: 13px;
-                            color: Theme.text-primary;
-                            vertical-alignment: center;
-                        }
-                        MacaronSwitch {
-                            checked: root.reduce-animations;
-                            acc-label: "switch-reduce-animations";
-                            toggled(v) => { root.set-reduce-animations(v); }
-                        }
-                    }
-                }
-            }
-
-            // 5. Diagnostics & About Card
-            MacaronCard {
-                VerticalLayout {
-                    padding: 14px;
-                    spacing: 12px;
-
-                    Text {
-                        text: I18n.diagnostics-about-title;
-                        font-size: 13.5px;
-                        font-weight: 700;
-                        color: Theme.text-primary;
-                    }
-
-                    MacaronButton {
-                        text: I18n.btn-open-diagnostics + " (" + root.active-connection-count + " / " + root.log-count + ")";
-                        style: 1;
-                        acc-label: "btn-open-diagnostics";
-                        clicked => { root.open-diagnostics(); }
-                        IconActivity {
-                            size: 16px;
-                            color: Theme.lavender-fg;
-                        }
-                    }
-
-                    Rectangle {
-                        height: 1px;
-                        background: Theme.border-subtle;
-                    }
-
-                    HorizontalLayout {
-                        spacing: 12px;
-                        alignment: start;
-
-                        MacaronMascot {
-                            size: 46px;
-                        }
-
-                        VerticalLayout {
-                            horizontal-stretch: 1;
-                            alignment: center;
-                            spacing: 3px;
-
-                            Text {
-                                text: "Clash Macaron Android v" + root.app-version;
-                                font-size: 14px;
-                                font-weight: 700;
-                                color: Theme.text-primary;
-                                overflow: elide;
-                            }
-
-                            Text {
-                                text: I18n.label-core-version + ": " + (root.core-version != "" ? root.core-version : "Mihomo Ready");
-                                font-size: 12px;
-                                color: Theme.text-secondary;
-                                overflow: elide;
-                            }
-                        }
-                    }
-
-                    // Auto-Check Updates interval selector (Never / 6h / 12h default / 24h)
-                    VerticalLayout {
-                        spacing: 6px;
-
-                        Text {
-                            text: I18n.opt-auto-check-update;
-                            font-size: 13px;
-                            color: Theme.text-primary;
                         }
 
                         HorizontalLayout {
-                            spacing: 6px;
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.update-check-interval-hours == 0 ? Theme.lavender-bg : Theme.bg-bar;
-                                border-color: root.update-check-interval-hours == 0 ? Theme.lavender-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "update-interval-0";
-                                accessible-action-default => { root.set-update-check-interval(0); }
-                                TouchArea { clicked => { root.set-update-check-interval(0); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: I18n.update-interval-never;
-                                    font-size: 12px;
-                                    font-weight: root.update-check-interval-hours == 0 ? 700 : 500;
-                                    color: root.update-check-interval-hours == 0 ? Theme.lavender-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                }
+                            min-height: Theme.tap-min;
+                            alignment: space-between;
+                            Text {
+                                text: I18n.opt-hide-from-recents;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
                             }
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.update-check-interval-hours == 6 ? Theme.lavender-bg : Theme.bg-bar;
-                                border-color: root.update-check-interval-hours == 6 ? Theme.lavender-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "update-interval-6";
-                                accessible-action-default => { root.set-update-check-interval(6); }
-                                TouchArea { clicked => { root.set-update-check-interval(6); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: "6h";
-                                    font-size: 12px;
-                                    font-weight: root.update-check-interval-hours == 6 ? 700 : 500;
-                                    color: root.update-check-interval-hours == 6 ? Theme.lavender-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.update-check-interval-hours == 12 ? Theme.lavender-bg : Theme.bg-bar;
-                                border-color: root.update-check-interval-hours == 12 ? Theme.lavender-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "update-interval-12";
-                                accessible-action-default => { root.set-update-check-interval(12); }
-                                TouchArea { clicked => { root.set-update-check-interval(12); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: "12h";
-                                    font-size: 12px;
-                                    font-weight: root.update-check-interval-hours == 12 ? 700 : 500;
-                                    color: root.update-check-interval-hours == 12 ? Theme.lavender-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
-                            }
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                min-height: Theme.tap-min;
-                                border-radius: Theme.radius-chip;
-                                border-width: 1.5px;
-                                background: root.update-check-interval-hours == 24 ? Theme.lavender-bg : Theme.bg-bar;
-                                border-color: root.update-check-interval-hours == 24 ? Theme.lavender-border : Theme.border-subtle;
-                                accessible-role: button;
-                                accessible-label: "update-interval-24";
-                                accessible-action-default => { root.set-update-check-interval(24); }
-                                TouchArea { clicked => { root.set-update-check-interval(24); } }
-                                Text {
-                                    width: 100%;
-                                    height: 100%;
-                                    text: "24h";
-                                    font-size: 12px;
-                                    font-weight: root.update-check-interval-hours == 24 ? 700 : 500;
-                                    color: root.update-check-interval-hours == 24 ? Theme.lavender-fg : Theme.text-secondary;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
-                                }
+                            MacaronSwitch {
+                                checked: root.hide-from-recents;
+                                acc-label: "switch-hide-recents";
+                                toggled(v) => { root.set-hide-from-recents(v); }
                             }
                         }
-                    }
 
-                    // Manual Check for Updates button + status badge
-                    HorizontalLayout {
-                        spacing: 8px;
-                        alignment: stretch;
+                        HorizontalLayout {
+                            min-height: Theme.tap-min;
+                            spacing: 8px;
+                            alignment: space-between;
+                            Text {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: I18n.label-battery-opt;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            if (root.battery-exempt) : VerticalLayout {
+                                alignment: center;
+                                MacaronBadge {
+                                    text: I18n.status-battery-exempt;
+                                    hue: 0;
+                                }
+                            }
+                            if (!root.battery-exempt) : MacaronButton {
+                                text: I18n.btn-battery-allow;
+                                style: 1;
+                                acc-label: "btn-battery-exempt";
+                                clicked => { root.request-battery-exemption(); }
+                            }
+                        }
 
                         MacaronButton {
-                            horizontal-stretch: 1;
-                            min-width: 0px;
-                            text: root.update-status == 1 ? I18n.btn-checking-update : I18n.btn-check-update;
+                            text: I18n.btn-system-vpn-settings;
                             style: 2;
-                            enabled: root.update-status != 1 && root.update-status != 4;
-                            acc-label: "btn-check-app-update";
-                            clicked => { root.check-app-update(); }
-                            IconRefresh {
+                            acc-label: "btn-system-vpn-settings";
+                            clicked => { root.open-system-vpn-settings(); }
+                            IconShield {
                                 size: 15px;
                                 color: Theme.text-primary;
                             }
                         }
 
-                        if (root.update-status == 3) : VerticalLayout {
-                            alignment: center;
-                            MacaronBadge {
-                                text: I18n.update-up-to-date;
-                                hue: 0;
-                            }
+                        Text {
+                            text: I18n.keep-alive-hint;
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
                         }
                     }
+                }
+            }
+        }
 
-                    // Available / Downloading / Ready-to-Install Update Banner
-                    if (root.update-status == 2 || root.update-status == 4 || root.update-status == 5) : Rectangle {
-                        border-radius: Theme.radius-chip;
-                        background: Theme.mint-bg;
-                        border-width: 1px;
-                        border-color: Theme.mint-border;
+        // Sub-Tab 1: Latency Test & Kernel Logs
+        if (root.sub-tab == 1) : Flickable {
+            vertical-stretch: 1;
+            min-height: 0px;
+            content-width: self.width;
+            content-height: tools-col.preferred-height;
 
-                        VerticalLayout {
-                            padding: 12px;
+            tools-col := VerticalLayout {
+                width: parent.width;
+                padding-bottom: 16px;
+                spacing: 12px;
+
+                // 1. Latency Test Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                IconBolt {
+                                    size: 16px;
+                                    color: Theme.mint-fg;
+                                }
+                            }
+                            Text {
+                                text: I18n.delay-test-title;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: I18n.delay-test-method-label;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-method == 0 ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.delay-test-method == 0 ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-method-url";
+                                accessible-action-default => { root.set-delay-test-method(0); }
+                                TouchArea { clicked => { root.set-delay-test-method(0); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.delay-method-url;
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-method == 0 ? 700 : 500;
+                                    color: root.delay-test-method == 0 ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-method == 1 ? Theme.sky-bg : Theme.bg-bar;
+                                border-color: root.delay-test-method == 1 ? Theme.sky-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-method-tcping";
+                                accessible-action-default => { root.set-delay-test-method(1); }
+                                TouchArea { clicked => { root.set-delay-test-method(1); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.delay-method-tcping;
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-method == 1 ? 700 : 500;
+                                    color: root.delay-test-method == 1 ? Theme.sky-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-method == 2 ? Theme.peach-bg : Theme.bg-bar;
+                                border-color: root.delay-test-method == 2 ? Theme.peach-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-method-ping";
+                                accessible-action-default => { root.set-delay-test-method(2); }
+                                TouchArea { clicked => { root.set-delay-test-method(2); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.delay-method-ping;
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-method == 2 ? 700 : 500;
+                                    color: root.delay-test-method == 2 ? Theme.peach-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        if (root.delay-test-method == 0) : VerticalLayout {
                             spacing: 8px;
 
                             HorizontalLayout {
-                                alignment: space-between;
                                 spacing: 8px;
+                                alignment: space-between;
 
                                 Text {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    text: I18n.update-available-prefix + ": " + root.update-latest-version;
-                                    font-size: 13px;
-                                    font-weight: 700;
-                                    color: Theme.mint-fg;
+                                    text: I18n.delay-test-url-label;
+                                    font-size: 12.5px;
+                                    font-weight: 600;
+                                    color: Theme.text-secondary;
+                                    vertical-alignment: center;
                                     overflow: elide;
                                 }
 
-                                if (root.update-size-text != "") : Text {
-                                    text: root.update-size-text;
-                                    font-size: 11.5px;
-                                    font-weight: 600;
-                                    color: Theme.mint-fg;
+                                MacaronButton {
+                                    text: I18n.btn-apply;
+                                    style: 2;
+                                    acc-label: "btn-apply-delay-test-url";
+                                    clicked => { root.set-delay-test-url(root.delay-test-url-text); }
                                 }
                             }
 
-                            if (root.update-status == 4) : VerticalLayout {
-                                spacing: 4px;
-
-                                Text {
-                                    text: I18n.update-downloading-prefix + " " + root.update-progress-pct + "%";
-                                    font-size: 11.5px;
-                                    font-weight: 600;
-                                    color: Theme.mint-fg;
-                                }
-
-                                Rectangle {
-                                    height: 6px;
-                                    border-radius: 3px;
-                                    background: Theme.bg-card;
-                                    clip: true;
-
-                                    Rectangle {
-                                        x: 0px;
-                                        y: 0px;
-                                        height: parent.height;
-                                        width: parent.width * max(0, min(100, root.update-progress-pct)) / 100;
-                                        border-radius: 3px;
-                                        background: Theme.mint-fg;
-                                    }
-                                }
+                            MacaronLineEdit {
+                                auto-expand: true;
+                                text <=> root.delay-test-url-text;
+                                placeholder-text: "https://www.gstatic.com/generate_204";
+                                show-clear: true;
+                                acc-label: "input-delay-test-url";
+                                accepted(v) => { root.set-delay-test-url(v); }
                             }
 
                             HorizontalLayout {
-                                spacing: 8px;
-                                alignment: stretch;
+                                spacing: 6px;
 
-                                MacaronButton {
+                                Rectangle {
                                     horizontal-stretch: 1;
                                     min-width: 0px;
-                                    text: root.update-status == 5 ? I18n.btn-install-now
-                                        : root.update-status == 4 ? (I18n.update-downloading-prefix + " " + root.update-progress-pct + "%")
-                                        : I18n.btn-download-install;
-                                    style: 0;
-                                    enabled: root.update-status != 4;
-                                    acc-label: "btn-download-install-update";
-                                    clicked => { root.download-install-update(); }
-                                    IconArrowDown {
-                                        size: 15px;
-                                        color: Theme.accent-primary-fg;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-bg : Theme.bg-bar;
+                                    border-color: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "delay-url-preset-google";
+                                    accessible-action-default => { root.set-delay-test-url("https://www.gstatic.com/generate_204"); }
+                                    TouchArea { clicked => { root.set-delay-test-url("https://www.gstatic.com/generate_204"); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: I18n.delay-url-preset-google;
+                                        font-size: 12px;
+                                        font-weight: root.delay-test-url == "https://www.gstatic.com/generate_204" ? 700 : 500;
+                                        color: root.delay-test-url == "https://www.gstatic.com/generate_204" ? Theme.mint-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
                                     }
                                 }
 
-                                if (root.update-status == 2) : MacaronButton {
-                                    text: I18n.btn-ignore-update;
-                                    style: 2;
-                                    acc-label: "btn-ignore-update";
-                                    clicked => { root.ignore-update-version(); }
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-bg : Theme.bg-bar;
+                                    border-color: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "delay-url-preset-cloudflare";
+                                    accessible-action-default => { root.set-delay-test-url("https://cp.cloudflare.com/generate_204"); }
+                                    TouchArea { clicked => { root.set-delay-test-url("https://cp.cloudflare.com/generate_204"); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: I18n.delay-url-preset-cloudflare;
+                                        font-size: 12px;
+                                        font-weight: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? 700 : 500;
+                                        color: root.delay-test-url == "https://cp.cloudflare.com/generate_204" ? Theme.mint-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-bg : Theme.bg-bar;
+                                    border-color: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "delay-url-preset-apple";
+                                    accessible-action-default => { root.set-delay-test-url("http://captive.apple.com/hotspot-detect.html"); }
+                                    TouchArea { clicked => { root.set-delay-test-url("http://captive.apple.com/hotspot-detect.html"); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: I18n.delay-url-preset-apple;
+                                        font-size: 12px;
+                                        font-weight: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? 700 : 500;
+                                        color: root.delay-test-url == "http://captive.apple.com/hotspot-detect.html" ? Theme.mint-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.delay-test-concurrency-label;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-concurrency == 4 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.delay-test-concurrency == 4 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-concurrency-4";
+                                accessible-action-default => { root.set-delay-test-concurrency(4); }
+                                TouchArea { clicked => { root.set-delay-test-concurrency(4); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "4";
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-concurrency == 4 ? 700 : 500;
+                                    color: root.delay-test-concurrency == 4 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-concurrency == 8 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.delay-test-concurrency == 8 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-concurrency-8";
+                                accessible-action-default => { root.set-delay-test-concurrency(8); }
+                                TouchArea { clicked => { root.set-delay-test-concurrency(8); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "8";
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-concurrency == 8 ? 700 : 500;
+                                    color: root.delay-test-concurrency == 8 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-concurrency == 16 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.delay-test-concurrency == 16 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-concurrency-16";
+                                accessible-action-default => { root.set-delay-test-concurrency(16); }
+                                TouchArea { clicked => { root.set-delay-test-concurrency(16); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "16";
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-concurrency == 16 ? 700 : 500;
+                                    color: root.delay-test-concurrency == 16 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.delay-test-concurrency == 32 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.delay-test-concurrency == 32 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "delay-concurrency-32";
+                                accessible-action-default => { root.set-delay-test-concurrency(32); }
+                                TouchArea { clicked => { root.set-delay-test-concurrency(32); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "32";
+                                    font-size: 12px;
+                                    font-weight: root.delay-test-concurrency == 32 ? 700 : 500;
+                                    color: root.delay-test-concurrency == 32 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: I18n.delay-test-hint;
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+
+                // 2. Kernel Logs & Diagnostics Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                IconActivity {
+                                    size: 16px;
+                                    color: Theme.lavender-fg;
+                                }
+                            }
+                            Text {
+                                text: I18n.kernel-logs-title;
+                                font-size: 13.5px;
+                                font-weight: 700;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        MacaronButton {
+                            text: I18n.btn-open-diagnostics + " (" + root.active-connection-count + " / " + root.log-count + ")";
+                            style: 1;
+                            acc-label: "btn-open-diagnostics";
+                            clicked => { root.open-diagnostics(); }
+                            IconActivity {
+                                size: 16px;
+                                color: Theme.lavender-fg;
+                            }
+                        }
+
+                        Text {
+                            text: I18n.opt-log-level;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-level == "debug" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.log-level == "debug" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-level-debug";
+                                accessible-action-default => { root.set-log-level("debug"); }
+                                TouchArea { clicked => { root.set-log-level("debug"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "DEBUG";
+                                    font-size: 11.5px;
+                                    font-weight: root.log-level == "debug" ? 700 : 500;
+                                    color: root.log-level == "debug" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-level == "info" ? Theme.sky-bg : Theme.bg-bar;
+                                border-color: root.log-level == "info" ? Theme.sky-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-level-info";
+                                accessible-action-default => { root.set-log-level("info"); }
+                                TouchArea { clicked => { root.set-log-level("info"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "INFO";
+                                    font-size: 11.5px;
+                                    font-weight: root.log-level == "info" ? 700 : 500;
+                                    color: root.log-level == "info" ? Theme.sky-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-level == "warning" ? Theme.peach-bg : Theme.bg-bar;
+                                border-color: root.log-level == "warning" ? Theme.peach-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-level-warning";
+                                accessible-action-default => { root.set-log-level("warning"); }
+                                TouchArea { clicked => { root.set-log-level("warning"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "WARN";
+                                    font-size: 11.5px;
+                                    font-weight: root.log-level == "warning" ? 700 : 500;
+                                    color: root.log-level == "warning" ? Theme.peach-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-level == "error" ? Theme.sakura-bg : Theme.bg-bar;
+                                border-color: root.log-level == "error" ? Theme.sakura-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-level-error";
+                                accessible-action-default => { root.set-log-level("error"); }
+                                TouchArea { clicked => { root.set-log-level("error"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "ERROR";
+                                    font-size: 11.5px;
+                                    font-weight: root.log-level == "error" ? 700 : 500;
+                                    color: root.log-level == "error" ? Theme.sakura-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        if (root.log-level == "debug") : Text {
+                            text: I18n.log-level-debug-hint;
+                            font-size: 11px;
+                            color: Theme.peach-fg;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            text: I18n.opt-log-max-entries;
+                            font-size: 12.5px;
+                            font-weight: 600;
+                            color: Theme.text-secondary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-max-entries == 250 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.log-max-entries == 250 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-capacity-250";
+                                accessible-action-default => { root.set-log-max-entries(250); }
+                                TouchArea { clicked => { root.set-log-max-entries(250); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "250";
+                                    font-size: 12px;
+                                    font-weight: root.log-max-entries == 250 ? 700 : 500;
+                                    color: root.log-max-entries == 250 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-max-entries == 500 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.log-max-entries == 500 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-capacity-500";
+                                accessible-action-default => { root.set-log-max-entries(500); }
+                                TouchArea { clicked => { root.set-log-max-entries(500); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "500";
+                                    font-size: 12px;
+                                    font-weight: root.log-max-entries == 500 ? 700 : 500;
+                                    color: root.log-max-entries == 500 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-max-entries == 1000 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.log-max-entries == 1000 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-capacity-1000";
+                                accessible-action-default => { root.set-log-max-entries(1000); }
+                                TouchArea { clicked => { root.set-log-max-entries(1000); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "1000";
+                                    font-size: 12px;
+                                    font-weight: root.log-max-entries == 1000 ? 700 : 500;
+                                    color: root.log-max-entries == 1000 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.log-max-entries == 2000 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.log-max-entries == 2000 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "log-capacity-2000";
+                                accessible-action-default => { root.set-log-max-entries(2000); }
+                                TouchArea { clicked => { root.set-log-max-entries(2000); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "2000";
+                                    font-size: 12px;
+                                    font-weight: root.log-max-entries == 2000 ? 700 : 500;
+                                    color: root.log-max-entries == 2000 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
 
-                    if (root.update-status == 6 && root.update-error-text != "") : Text {
-                        text: root.update-error-text;
-                        font-size: 11.5px;
-                        color: Theme.sakura-fg;
-                        wrap: word-wrap;
+        // Sub-Tab 2: Appearance, Language, Updates & About
+        if (root.sub-tab == 2) : Flickable {
+            vertical-stretch: 1;
+            min-height: 0px;
+            content-width: self.width;
+            content-height: general-col.preferred-height;
+
+            general-col := VerticalLayout {
+                width: parent.width;
+                padding-bottom: 16px;
+                spacing: 12px;
+
+                // 1. Appearance & Language Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        Text {
+                            text: I18n.appearance-title;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                        }
+
+                        // Theme 3-way selector
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.theme-mode == 0 ? Theme.lavender-bg : Theme.bg-bar;
+                                border-color: root.theme-mode == 0 ? Theme.lavender-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-theme-system";
+                                accessible-action-default => { root.set-theme-mode(0); }
+                                TouchArea { clicked => { root.set-theme-mode(0); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.theme-system;
+                                    font-size: 12px;
+                                    font-weight: root.theme-mode == 0 ? 700 : 500;
+                                    color: root.theme-mode == 0 ? Theme.lavender-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.theme-mode == 1 ? Theme.peach-bg : Theme.bg-bar;
+                                border-color: root.theme-mode == 1 ? Theme.peach-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-theme-light";
+                                accessible-action-default => { root.set-theme-mode(1); }
+                                TouchArea { clicked => { root.set-theme-mode(1); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.theme-light;
+                                    font-size: 12px;
+                                    font-weight: root.theme-mode == 1 ? 700 : 500;
+                                    color: root.theme-mode == 1 ? Theme.peach-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.theme-mode == 2 ? Theme.sky-bg : Theme.bg-bar;
+                                border-color: root.theme-mode == 2 ? Theme.sky-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-theme-dark";
+                                accessible-action-default => { root.set-theme-mode(2); }
+                                TouchArea { clicked => { root.set-theme-mode(2); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: I18n.theme-dark;
+                                    font-size: 12px;
+                                    font-weight: root.theme-mode == 2 ? 700 : 500;
+                                    color: root.theme-mode == 2 ? Theme.sky-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        // Language 3-way selector
+                        HorizontalLayout {
+                            spacing: 6px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.language-code == "zh-CN" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.language-code == "zh-CN" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-lang-zh";
+                                accessible-action-default => { root.set-language("zh-CN"); }
+                                TouchArea { clicked => { root.set-language("zh-CN"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "简体中文";
+                                    font-size: 12px;
+                                    font-weight: root.language-code == "zh-CN" ? 700 : 500;
+                                    color: root.language-code == "zh-CN" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.language-code == "en" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.language-code == "en" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-lang-en";
+                                accessible-action-default => { root.set-language("en"); }
+                                TouchArea { clicked => { root.set-language("en"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "English";
+                                    font-size: 12px;
+                                    font-weight: root.language-code == "en" ? 700 : 500;
+                                    color: root.language-code == "en" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                min-height: Theme.tap-min;
+                                border-radius: Theme.radius-chip;
+                                border-width: 1.5px;
+                                background: root.language-code == "ja" ? Theme.mint-bg : Theme.bg-bar;
+                                border-color: root.language-code == "ja" ? Theme.mint-border : Theme.border-subtle;
+                                accessible-role: button;
+                                accessible-label: "btn-lang-ja";
+                                accessible-action-default => { root.set-language("ja"); }
+                                TouchArea { clicked => { root.set-language("ja"); } }
+                                Text {
+                                    width: 100%;
+                                    height: 100%;
+                                    text: "日本語";
+                                    font-size: 12px;
+                                    font-weight: root.language-code == "ja" ? 700 : 500;
+                                    color: root.language-code == "ja" ? Theme.mint-fg : Theme.text-secondary;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            min-height: Theme.tap-min;
+                            alignment: space-between;
+                            Text {
+                                text: I18n.opt-reduce-anim;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                            MacaronSwitch {
+                                checked: root.reduce-animations;
+                                acc-label: "switch-reduce-animations";
+                                toggled(v) => { root.set-reduce-animations(v); }
+                            }
+                        }
                     }
+                }
 
-                    Text {
-                        text: I18n.label-licenses;
-                        font-size: 11px;
-                        color: Theme.text-muted;
-                        wrap: word-wrap;
+                // 2. Updates & About Card
+                MacaronCard {
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 12px;
+
+                        Text {
+                            text: I18n.updates-about-title;
+                            font-size: 13.5px;
+                            font-weight: 700;
+                            color: Theme.text-primary;
+                        }
+
+                        HorizontalLayout {
+                            spacing: 12px;
+                            alignment: start;
+
+                            MacaronMascot {
+                                size: 46px;
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 3px;
+
+                                Text {
+                                    text: "Clash Macaron Android v" + root.app-version;
+                                    font-size: 14px;
+                                    font-weight: 700;
+                                    color: Theme.text-primary;
+                                    overflow: elide;
+                                }
+
+                                Text {
+                                    text: I18n.label-core-version + ": " + (root.core-version != "" ? root.core-version : "Mihomo Ready");
+                                    font-size: 12px;
+                                    color: Theme.text-secondary;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+
+                        // Auto-Check Updates interval selector (Never / 6h / 12h default / 24h)
+                        VerticalLayout {
+                            spacing: 6px;
+
+                            Text {
+                                text: I18n.opt-auto-check-update;
+                                font-size: 13px;
+                                color: Theme.text-primary;
+                            }
+
+                            HorizontalLayout {
+                                spacing: 6px;
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.update-check-interval-hours == 0 ? Theme.lavender-bg : Theme.bg-bar;
+                                    border-color: root.update-check-interval-hours == 0 ? Theme.lavender-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "update-interval-0";
+                                    accessible-action-default => { root.set-update-check-interval(0); }
+                                    TouchArea { clicked => { root.set-update-check-interval(0); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: I18n.update-interval-never;
+                                        font-size: 12px;
+                                        font-weight: root.update-check-interval-hours == 0 ? 700 : 500;
+                                        color: root.update-check-interval-hours == 0 ? Theme.lavender-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.update-check-interval-hours == 6 ? Theme.lavender-bg : Theme.bg-bar;
+                                    border-color: root.update-check-interval-hours == 6 ? Theme.lavender-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "update-interval-6";
+                                    accessible-action-default => { root.set-update-check-interval(6); }
+                                    TouchArea { clicked => { root.set-update-check-interval(6); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "6h";
+                                        font-size: 12px;
+                                        font-weight: root.update-check-interval-hours == 6 ? 700 : 500;
+                                        color: root.update-check-interval-hours == 6 ? Theme.lavender-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.update-check-interval-hours == 12 ? Theme.lavender-bg : Theme.bg-bar;
+                                    border-color: root.update-check-interval-hours == 12 ? Theme.lavender-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "update-interval-12";
+                                    accessible-action-default => { root.set-update-check-interval(12); }
+                                    TouchArea { clicked => { root.set-update-check-interval(12); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "12h";
+                                        font-size: 12px;
+                                        font-weight: root.update-check-interval-hours == 12 ? 700 : 500;
+                                        color: root.update-check-interval-hours == 12 ? Theme.lavender-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    horizontal-stretch: 1;
+                                    min-width: 0px;
+                                    min-height: Theme.tap-min;
+                                    border-radius: Theme.radius-chip;
+                                    border-width: 1.5px;
+                                    background: root.update-check-interval-hours == 24 ? Theme.lavender-bg : Theme.bg-bar;
+                                    border-color: root.update-check-interval-hours == 24 ? Theme.lavender-border : Theme.border-subtle;
+                                    accessible-role: button;
+                                    accessible-label: "update-interval-24";
+                                    accessible-action-default => { root.set-update-check-interval(24); }
+                                    TouchArea { clicked => { root.set-update-check-interval(24); } }
+                                    Text {
+                                        width: 100%;
+                                        height: 100%;
+                                        text: "24h";
+                                        font-size: 12px;
+                                        font-weight: root.update-check-interval-hours == 24 ? 700 : 500;
+                                        color: root.update-check-interval-hours == 24 ? Theme.lavender-fg : Theme.text-secondary;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        // Manual Check for Updates button + status badge
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: stretch;
+
+                            MacaronButton {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                text: root.update-status == 1 ? I18n.btn-checking-update : I18n.btn-check-update;
+                                style: 2;
+                                enabled: root.update-status != 1 && root.update-status != 4;
+                                acc-label: "btn-check-app-update";
+                                clicked => { root.check-app-update(); }
+                                IconRefresh {
+                                    size: 15px;
+                                    color: Theme.text-primary;
+                                }
+                            }
+
+                            if (root.update-status == 3) : VerticalLayout {
+                                alignment: center;
+                                MacaronBadge {
+                                    text: I18n.update-up-to-date;
+                                    hue: 0;
+                                }
+                            }
+                        }
+
+                        // Available / Downloading / Ready-to-Install Update Banner
+                        if (root.update-status == 2 || root.update-status == 4 || root.update-status == 5) : Rectangle {
+                            border-radius: Theme.radius-chip;
+                            background: Theme.mint-bg;
+                            border-width: 1px;
+                            border-color: Theme.mint-border;
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 8px;
+
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    spacing: 8px;
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: I18n.update-available-prefix + ": " + root.update-latest-version;
+                                        font-size: 13px;
+                                        font-weight: 700;
+                                        color: Theme.mint-fg;
+                                        overflow: elide;
+                                    }
+
+                                    if (root.update-size-text != "") : Text {
+                                        text: root.update-size-text;
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        color: Theme.mint-fg;
+                                    }
+                                }
+
+                                if (root.update-status == 4) : VerticalLayout {
+                                    spacing: 4px;
+
+                                    Text {
+                                        text: I18n.update-downloading-prefix + " " + root.update-progress-pct + "%";
+                                        font-size: 11.5px;
+                                        font-weight: 600;
+                                        color: Theme.mint-fg;
+                                    }
+
+                                    Rectangle {
+                                        height: 6px;
+                                        border-radius: 3px;
+                                        background: Theme.bg-card;
+                                        clip: true;
+
+                                        Rectangle {
+                                            x: 0px;
+                                            y: 0px;
+                                            height: parent.height;
+                                            width: parent.width * max(0, min(100, root.update-progress-pct)) / 100;
+                                            border-radius: 3px;
+                                            background: Theme.mint-fg;
+                                        }
+                                    }
+                                }
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: stretch;
+
+                                    MacaronButton {
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        text: root.update-status == 5 ? I18n.btn-install-now
+                                            : root.update-status == 4 ? (I18n.update-downloading-prefix + " " + root.update-progress-pct + "%")
+                                            : I18n.btn-download-install;
+                                        style: 0;
+                                        enabled: root.update-status != 4;
+                                        acc-label: "btn-download-install-update";
+                                        clicked => { root.download-install-update(); }
+                                        IconArrowDown {
+                                            size: 15px;
+                                            color: Theme.accent-primary-fg;
+                                        }
+                                    }
+
+                                    if (root.update-status == 2) : MacaronButton {
+                                        text: I18n.btn-ignore-update;
+                                        style: 2;
+                                        acc-label: "btn-ignore-update";
+                                        clicked => { root.ignore-update-version(); }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (root.update-status == 6 && root.update-error-text != "") : Text {
+                            text: root.update-error-text;
+                            font-size: 11.5px;
+                            color: Theme.sakura-fg;
+                            wrap: word-wrap;
+                        }
+
+                        Text {
+                            text: I18n.label-licenses;
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                            wrap: word-wrap;
+                        }
                     }
                 }
             }

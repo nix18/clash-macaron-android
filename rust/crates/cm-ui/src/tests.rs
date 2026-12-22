@@ -433,7 +433,10 @@ rules:
     wait_until(|| !controller.snapshot_clone().app_config.allow_bypass);
     assert!(!controller.snapshot_clone().app_config.allow_bypass);
 
-    // 6a. Latency Test method, True URL target, & concurrency controls update and persist AppConfig
+    // 6a. Switch to Settings -> Test & Logs sub-tab: Latency Test + Log Level & Capacity controls
+    find_by_label("subtab-settings-tools").invoke_accessible_default_action();
+    i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(win.get_settings_sub_tab(), 1);
     assert_eq!(win.get_delay_test_method(), 0);
     assert_eq!(
         win.get_delay_test_url().as_str(),
@@ -576,11 +579,33 @@ rules:
         16
     );
 
-    // Auto-check update interval selector (default 12h, switch to Never=0, back to 12h)
-    // Expand viewport temporarily so bottom Settings card inside Flickable is unclipped for a11y lookup.
-    win.window()
-        .set_size(slint::LogicalSize::new(390.0, 2400.0));
+    // Kernel Log Level (default info -> debug -> info) and Log Storage Capacity (default 250 -> 1000 -> 250)
+    assert_eq!(win.get_log_level().as_str(), "info");
+    assert_eq!(win.get_log_max_entries(), 250);
+    find_by_label("log-level-debug").invoke_accessible_default_action();
+    assert_eq!(win.get_log_level().as_str(), "debug");
+    wait_until(|| controller.snapshot_clone().app_config.log_level == "debug");
+    assert_eq!(controller.snapshot_clone().app_config.log_level, "debug");
+    let mihomo_debug_yaml =
+        fs::read_to_string(data_dir.join("mihomo.yaml")).expect("read persisted mihomo.yaml");
+    assert!(
+        mihomo_debug_yaml.contains("log-level: debug"),
+        "expected debug log-level synced to mihomo.yaml, got:\n{mihomo_debug_yaml}"
+    );
+    find_by_label("log-level-info").invoke_accessible_default_action();
+    assert_eq!(win.get_log_level().as_str(), "info");
+    wait_until(|| controller.snapshot_clone().app_config.log_level == "info");
+    assert_eq!(controller.snapshot_clone().app_config.log_level, "info");
+
+    find_by_label("log-capacity-1000").invoke_accessible_default_action();
+    assert_eq!(win.get_log_max_entries(), 1000);
+    wait_until(|| controller.snapshot_clone().app_config.log_max_entries == 1000);
+    assert_eq!(controller.snapshot_clone().app_config.log_max_entries, 1000);
+
+    // Switch to Settings -> General & About sub-tab: Auto-check update interval & Ignore version
+    find_by_label("subtab-settings-general").invoke_accessible_default_action();
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(win.get_settings_sub_tab(), 2);
     assert_eq!(win.get_update_check_interval_hours(), 12);
     find_by_label("update-interval-0").invoke_accessible_default_action();
     assert_eq!(win.get_update_check_interval_hours(), 0);
@@ -637,8 +662,9 @@ rules:
     );
     ui.sync_from_snapshot();
     assert_eq!(win.get_update_status(), 0);
-    win.window().set_size(slint::LogicalSize::new(390.0, 844.0));
+    find_by_label("subtab-settings-network").invoke_accessible_default_action();
     i_slint_backend_testing::mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(win.get_settings_sub_tab(), 0);
     let persisted_cfg =
         cm_core::dirs::load_or_init_app_config(&data_dir).expect("reload persisted config.yaml");
     assert_eq!(persisted_cfg.delay_test_method, DelayTestMethod::UrlTest);

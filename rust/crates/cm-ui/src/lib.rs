@@ -136,6 +136,7 @@ impl MobileUiHandle {
 
     pub fn open_settings_tab(&self) {
         self.window.set_active_tab(3);
+        self.window.set_settings_sub_tab(2);
     }
 
     /// Evicts heavy Slint `VecModel`s when backgrounded or under memory trim pressure.

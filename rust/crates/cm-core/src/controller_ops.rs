@@ -745,6 +745,8 @@ pub(crate) async fn handle_update_app_config(shared: &SharedState, mut cfg: AppC
     } else if trimmed_url.len() != cfg.delay_test_url.len() {
         cfg.delay_test_url = trimmed_url.to_string();
     }
+    cfg.log_level = cm_types::normalize_log_level(&cfg.log_level).to_string();
+    cfg.log_max_entries = cm_types::clamp_log_max_entries(cfg.log_max_entries);
     if let Err(err) = dirs::save_app_config(&shared.data_dir, &cfg) {
         shared.post_notice(NoticeTone::Error, format!("Save settings failed: {err}"), 4);
         return;
@@ -754,13 +756,23 @@ pub(crate) async fn handle_update_app_config(shared: &SharedState, mut cfg: AppC
         mcfg.mixed_port = cfg.mixed_port;
         mcfg.allow_lan = cfg.allow_lan;
         mcfg.ipv6 = cfg.ipv6;
+        mcfg.log_level = cfg.log_level.clone();
         let _ = dirs::save_mihomo_config(&shared.data_dir, &mcfg);
     }
     let schedule_changed = {
         let prev = &shared.snapshot.read().app_config;
         prev.effective_update_check_interval_hours() != cfg.effective_update_check_interval_hours()
     };
-    shared.snapshot.write().app_config = cfg.clone();
+    {
+        let mut snap = shared.snapshot.write();
+        let max_logs = cfg.effective_log_max_entries();
+        if snap.logs.len() > max_logs {
+            let logs = Arc::make_mut(&mut snap.logs);
+            let drop_n = logs.len() - max_logs;
+            logs.drain(0..drop_n);
+        }
+        snap.app_config = cfg.clone();
+    }
     shared.notify_ui();
     if schedule_changed {
         shared.update_schedule_wake.notify_one();
@@ -772,6 +784,8 @@ pub(crate) async fn handle_update_app_config(shared: &SharedState, mut cfg: AppC
             "allow-lan": cfg.allow_lan,
             "bind-address": if cfg.allow_lan { "*" } else { "127.0.0.1" },
             "ipv6": cfg.ipv6,
+            "log-level": cfg.log_level,
+            "log-max-entries": cfg.log_max_entries,
         });
         let _ = client.patch_configs(&patch).await;
     }

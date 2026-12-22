@@ -58,7 +58,9 @@ func applySystemDns(servers []string) {
 		androidDnsMu.Unlock()
 	}
 	iface.FlushCache()
-	dns.UpdateSystemDNS(servers)
+	if len(servers) > 0 {
+		dns.UpdateSystemDNS(servers)
+	}
 	dns.FlushCacheWithDefaultResolver()
 	resolver.ClearCache()
 	resolver.ResetConnection()

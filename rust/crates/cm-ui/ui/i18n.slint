@@ -264,6 +264,42 @@ export global I18n {
         "暂无匹配的路由规则。";
 
     // Settings Tab
+    out property <string> seg-settings-network:
+        lang == "en" ? "Network" :
+        lang == "ja" ? "ネットワーク" :
+        "网络";
+    out property <string> seg-settings-tools:
+        lang == "en" ? "Test & Logs" :
+        lang == "ja" ? "速度・ログ" :
+        "测速与日志";
+    out property <string> seg-settings-general:
+        lang == "en" ? "General" :
+        lang == "ja" ? "一般・情報" :
+        "外观与关于";
+    out property <string> keep-alive-title:
+        lang == "en" ? "Background & System" :
+        lang == "ja" ? "バックグラウンド" :
+        "后台常驻与系统";
+    out property <string> kernel-logs-title:
+        lang == "en" ? "Kernel Logs & Diagnostics" :
+        lang == "ja" ? "コアログ・診断" :
+        "内核日志与诊断";
+    out property <string> opt-log-level:
+        lang == "en" ? "Startup & Runtime Log Level" :
+        lang == "ja" ? "ログレベル（起動・実行時）" :
+        "启动 / 运行日志级别";
+    out property <string> log-level-debug-hint:
+        lang == "en" ? "DEBUG records detailed handshakes and routing; switch back to INFO after troubleshooting." :
+        lang == "ja" ? "DEBUG は詳細な通信ログを記録します。調査後は INFO に戻すことを推奨します。" :
+        "DEBUG 会输出详细握手与分流日志，排查完成后建议切回 INFO 以降低开销。";
+    out property <string> opt-log-max-entries:
+        lang == "en" ? "Log Storage Capacity" :
+        lang == "ja" ? "ログ保存上限" :
+        "日志存储上限";
+    out property <string> updates-about-title:
+        lang == "en" ? "Updates & About" :
+        lang == "ja" ? "更新・アプリ情報" :
+        "应用更新与关于";
     out property <string> per-app-title:
         lang == "en" ? "Per-App Proxy" :
         lang == "ja" ? "アプリ別プロキシ" :

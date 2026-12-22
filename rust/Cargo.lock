@@ -756,7 +756,7 @@ dependencies = [
 
 [[package]]
 name = "cm-android"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "android_logger",
  "anyhow",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "cm-core"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "cm-types"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "serde",
  "serde_json",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "cm-ui"
-version = "0.1.12"
+version = "0.1.13"
 dependencies = [
  "anyhow",
  "cm-core",

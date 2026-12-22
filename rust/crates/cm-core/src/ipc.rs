@@ -1,8 +1,9 @@
 pub use crate::ipc_parse::{
-    parse_buffered_logs_bytes, parse_buffered_logs_since_bytes, parse_cm_stats_bytes,
-    parse_connections_bytes, parse_log_frame, parse_memory_frame, parse_proxies_bytes,
-    parse_proxy_addrs_bytes, parse_rules_bytes, push_log_entry_bounded, push_traffic_point_bounded,
-    CmStats, ConnectionTracker,
+    parse_buffered_logs_bytes, parse_buffered_logs_since_bytes,
+    parse_buffered_logs_since_bytes_with_limit, parse_cm_stats_bytes, parse_connections_bytes,
+    parse_log_frame, parse_memory_frame, parse_proxies_bytes, parse_proxy_addrs_bytes,
+    parse_rules_bytes, push_log_entry_bounded, push_log_entry_bounded_with_limit,
+    push_traffic_point_bounded, CmStats, ConnectionTracker,
 };
 use anyhow::{Context, Result};
 use cm_types::{ConnectionView, LogEntry, OutboundMode, ProxyGroupView, RuleView};
@@ -468,6 +469,15 @@ impl MihomoClient {
         &self,
         since_seq: u64,
     ) -> Result<(u64, Option<Vec<LogEntry>>)> {
+        self.get_buffered_logs_since_with_limit(since_seq, MAX_LOG_ENTRIES)
+            .await
+    }
+
+    pub async fn get_buffered_logs_since_with_limit(
+        &self,
+        since_seq: u64,
+        max_entries: usize,
+    ) -> Result<(u64, Option<Vec<LogEntry>>)> {
         let path = if since_seq > 0 {
             format!("/cm-logs?since={since_seq}")
         } else {
@@ -476,7 +486,7 @@ impl MihomoClient {
         let bytes = self
             .request_bytes(Method::GET, &path, None, Duration::from_secs(4))
             .await?;
-        parse_buffered_logs_since_bytes(&bytes)
+        parse_buffered_logs_since_bytes_with_limit(&bytes, max_entries)
     }
 
     /// Consumes a live Mihomo WebSocket telemetry stream (`/traffic`, `/memory`, `/logs`)

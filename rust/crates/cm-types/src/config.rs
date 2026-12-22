@@ -316,6 +316,39 @@ const fn default_delay_test_concurrency() -> u16 {
 }
 
 pub const DEFAULT_UPDATE_CHECK_INTERVAL_HOURS: u32 = 12;
+pub const DEFAULT_LOG_MAX_ENTRIES: u32 = 250;
+pub const MIN_LOG_MAX_ENTRIES: u32 = 100;
+pub const MAX_LOG_MAX_ENTRIES: u32 = 2000;
+
+pub fn normalize_log_level(raw: &str) -> &'static str {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "debug" => "debug",
+        "warn" | "warning" => "warning",
+        "err" | "error" => "error",
+        "silent" => "silent",
+        _ => "info",
+    }
+}
+
+pub fn clamp_log_max_entries(val: u32) -> u32 {
+    val.clamp(MIN_LOG_MAX_ENTRIES, MAX_LOG_MAX_ENTRIES)
+}
+
+fn default_log_max_entries() -> u32 {
+    DEFAULT_LOG_MAX_ENTRIES
+}
+
+fn deserialize_log_max_entries<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u32, D::Error> {
+    let val = Option::<serde_yaml_ng::Value>::deserialize(deserializer)?;
+    let Some(v) = val else {
+        return Ok(DEFAULT_LOG_MAX_ENTRIES);
+    };
+    Ok(value_to_u64_lossy(&v)
+        .map(|n| clamp_log_max_entries(n.min(u64::from(MAX_LOG_MAX_ENTRIES)) as u32))
+        .unwrap_or(DEFAULT_LOG_MAX_ENTRIES))
+}
 
 fn default_update_check_interval_hours() -> u32 {
     DEFAULT_UPDATE_CHECK_INTERVAL_HOURS
@@ -472,6 +505,18 @@ pub struct AppConfig {
         deserialize_with = "deserialize_delay_test_concurrency"
     )]
     pub delay_test_concurrency: u16,
+    #[serde(
+        default = "default_log_level",
+        alias = "logLevel",
+        deserialize_with = "deserialize_log_level"
+    )]
+    pub log_level: String,
+    #[serde(
+        default = "default_log_max_entries",
+        alias = "logMaxEntries",
+        deserialize_with = "deserialize_log_max_entries"
+    )]
+    pub log_max_entries: u32,
     #[serde(flatten)]
     pub extra: BTreeMap<String, serde_yaml_ng::Value>,
 }
@@ -498,6 +543,8 @@ impl Default for AppConfig {
             delay_timeout_ms: default_delay_timeout_ms(),
             delay_test_method: DelayTestMethod::UrlTest,
             delay_test_concurrency: default_delay_test_concurrency(),
+            log_level: default_log_level(),
+            log_max_entries: DEFAULT_LOG_MAX_ENTRIES,
             extra: BTreeMap::new(),
         }
     }
@@ -511,6 +558,14 @@ impl AppConfig {
         } else {
             self.update_check_interval_hours
         }
+    }
+
+    pub fn effective_log_level(&self) -> &'static str {
+        normalize_log_level(&self.log_level)
+    }
+
+    pub fn effective_log_max_entries(&self) -> usize {
+        clamp_log_max_entries(self.log_max_entries) as usize
     }
 }
 

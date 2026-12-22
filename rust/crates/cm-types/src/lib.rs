@@ -3,9 +3,10 @@ pub mod palette;
 pub mod snapshot;
 
 pub use config::{
-    AppConfig, AppLanguage, AppTheme, ControledMihomoConfig, DelayTestMethod, OutboundMode,
-    PerAppProxyMode, ProfileConfig, ProfileItem, SubscriptionUserInfo, DEFAULT_DELAY_TEST_URL,
-    DEFAULT_UPDATE_CHECK_INTERVAL_HOURS,
+    clamp_log_max_entries, normalize_log_level, AppConfig, AppLanguage, AppTheme,
+    ControledMihomoConfig, DelayTestMethod, OutboundMode, PerAppProxyMode, ProfileConfig,
+    ProfileItem, SubscriptionUserInfo, DEFAULT_DELAY_TEST_URL, DEFAULT_LOG_MAX_ENTRIES,
+    DEFAULT_UPDATE_CHECK_INTERVAL_HOURS, MAX_LOG_MAX_ENTRIES, MIN_LOG_MAX_ENTRIES,
 };
 pub use palette::{wcag_contrast_ratio, MacaronAccent, MacaronColor, MacaronPalette};
 pub use snapshot::{

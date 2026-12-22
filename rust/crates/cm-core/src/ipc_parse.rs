@@ -411,13 +411,23 @@ pub fn push_traffic_point_bounded(snap: &mut UiSnapshot, point: TrafficPoint) {
     hist.push_back(point);
 }
 
-/// Pushes a log entry onto `UiSnapshot.logs`, capped at [`MAX_LOG_ENTRIES`].
-pub fn push_log_entry_bounded(snap: &mut UiSnapshot, entry: LogEntry) {
+/// Pushes a log entry onto `UiSnapshot.logs`, capped at `max_entries`.
+pub fn push_log_entry_bounded_with_limit(
+    snap: &mut UiSnapshot,
+    entry: LogEntry,
+    max_entries: usize,
+) {
+    let limit = max_entries.max(1);
     let logs = Arc::make_mut(&mut snap.logs);
-    while logs.len() >= MAX_LOG_ENTRIES {
+    while logs.len() >= limit {
         logs.pop_front();
     }
     logs.push_back(entry);
+}
+
+/// Pushes a log entry onto `UiSnapshot.logs`, capped at [`MAX_LOG_ENTRIES`].
+pub fn push_log_entry_bounded(snap: &mut UiSnapshot, entry: LogEntry) {
+    push_log_entry_bounded_with_limit(snap, entry, MAX_LOG_ENTRIES);
 }
 
 #[derive(Debug, Deserialize)]
@@ -474,15 +484,19 @@ struct RawBufferedLogEntry {
 }
 
 /// Parses `:vpn`'s authenticated `GET /cm-logs?since=<seq>` payload:
-/// returns `(seq, None)` when `unchanged: true`, or `(seq, Some(entries))` capped at [`MAX_LOG_ENTRIES`].
-pub fn parse_buffered_logs_since_bytes(bytes: &[u8]) -> Result<(u64, Option<Vec<LogEntry>>)> {
+/// returns `(seq, None)` when `unchanged: true`, or `(seq, Some(entries))` capped at `max_entries`.
+pub fn parse_buffered_logs_since_bytes_with_limit(
+    bytes: &[u8],
+    max_entries: usize,
+) -> Result<(u64, Option<Vec<LogEntry>>)> {
+    let limit = max_entries.max(1);
     let env: RawBufferedLogsEnvelope =
         serde_json::from_slice(bytes).context("failed to parse /cm-logs JSON")?;
     if env.unchanged {
         return Ok((env.seq, None));
     }
     let arr = env.logs.context("missing logs array in /cm-logs JSON")?;
-    let mut out = Vec::with_capacity(arr.len().min(MAX_LOG_ENTRIES));
+    let mut out = Vec::with_capacity(arr.len().min(limit));
     for item in arr {
         let Some(payload) = item.payload else {
             continue;
@@ -501,11 +515,17 @@ pub fn parse_buffered_logs_since_bytes(bytes: &[u8]) -> Result<(u64, Option<Vec<
             payload,
         });
     }
-    if out.len() > MAX_LOG_ENTRIES {
-        let drop_n = out.len() - MAX_LOG_ENTRIES;
+    if out.len() > limit {
+        let drop_n = out.len() - limit;
         out.drain(0..drop_n);
     }
     Ok((env.seq, Some(out)))
+}
+
+/// Parses `:vpn`'s authenticated `GET /cm-logs?since=<seq>` payload:
+/// returns `(seq, None)` when `unchanged: true`, or `(seq, Some(entries))` capped at [`MAX_LOG_ENTRIES`].
+pub fn parse_buffered_logs_since_bytes(bytes: &[u8]) -> Result<(u64, Option<Vec<LogEntry>>)> {
+    parse_buffered_logs_since_bytes_with_limit(bytes, MAX_LOG_ENTRIES)
 }
 
 /// Parses the `:vpn` authenticated `/cm-logs` ring-buffer JSON payload (`{"seq":N,"logs":[...]}`).

@@ -2,8 +2,8 @@ use crate::controller_ops;
 use crate::dirs;
 use crate::factory;
 use crate::ipc::{
-    parse_log_frame, parse_memory_frame, push_log_entry_bounded, push_traffic_point_bounded,
-    ConnectionTracker, IpcEndpoint, MihomoClient,
+    parse_log_frame, parse_memory_frame, push_log_entry_bounded_with_limit,
+    push_traffic_point_bounded, ConnectionTracker, IpcEndpoint, MihomoClient,
 };
 use crate::profile;
 use anyhow::Result;
@@ -62,6 +62,7 @@ pub(crate) struct SharedState {
     pub(crate) delay_cache: Mutex<dirs::DelayCacheMap>,
     pub(crate) update_busy: AtomicBool,
     pub(crate) pending_apply_saved_selections: AtomicBool,
+    pub(crate) pending_sync_log_capacity: AtomicBool,
     pub(crate) last_buffered_log_seq: AtomicU64,
     pub(crate) using_buffered_logs: AtomicBool,
     pub(crate) using_cm_stats: AtomicBool,
@@ -388,6 +389,15 @@ impl SharedState {
                 let _ = client.select_proxy(&group, &node).await;
             }
         }
+        let log_max_entries = self.snapshot.read().app_config.effective_log_max_entries();
+        if self.pending_sync_log_capacity.swap(false, Ordering::AcqRel)
+            && log_max_entries != cm_types::DEFAULT_LOG_MAX_ENTRIES as usize
+        {
+            let patch = serde_json::json!({
+                "log-max-entries": log_max_entries as u32,
+            });
+            let _ = client.patch_configs(&patch).await;
+        }
 
         let configs_res = client.get_configs().await;
         let mut effective_mode = self.snapshot.read().outbound_mode;
@@ -427,7 +437,11 @@ impl SharedState {
                 };
                 (
                     Some(client.get_connections().await),
-                    Some(client.get_buffered_logs_since(effective_since).await),
+                    Some(
+                        client
+                            .get_buffered_logs_since_with_limit(effective_since, log_max_entries)
+                            .await,
+                    ),
                 )
             } else {
                 (None, None)
@@ -435,7 +449,11 @@ impl SharedState {
         } else {
             (
                 Some(client.get_connections().await),
-                Some(client.get_buffered_logs_since(0).await),
+                Some(
+                    client
+                        .get_buffered_logs_since_with_limit(0, log_max_entries)
+                        .await,
+                ),
             )
         };
 
@@ -552,10 +570,19 @@ impl CoreController {
             && fs::read_to_string(&app_cfg_path)
                 .map(|s| !s.trim().is_empty())
                 .unwrap_or(false);
-        let (app_cfg, app_warn) = load_or_recover_yaml::<AppConfig>(&app_cfg_path);
+        let (mut app_cfg, app_warn) = load_or_recover_yaml::<AppConfig>(&app_cfg_path);
         let has_persisted_config = existed_on_disk && app_warn.is_none();
-        let (mihomo_cfg, mihomo_warn) =
+        let (mut mihomo_cfg, mihomo_warn) =
             load_or_recover_yaml::<ControledMihomoConfig>(&dirs::mihomo_config_path(&data_dir));
+        let normalized_app_lvl = app_cfg.effective_log_level();
+        let normalized_mihomo_lvl = cm_types::normalize_log_level(&mihomo_cfg.log_level);
+        if normalized_app_lvl == "info" && normalized_mihomo_lvl != "info" {
+            app_cfg.log_level = normalized_mihomo_lvl.to_string();
+        } else {
+            app_cfg.log_level = normalized_app_lvl.to_string();
+            mihomo_cfg.log_level = normalized_app_lvl.to_string();
+        }
+        app_cfg.log_max_entries = cm_types::clamp_log_max_entries(app_cfg.log_max_entries);
         let (profile_cfg, profile_warn) =
             load_or_recover_yaml::<ProfileConfig>(&dirs::profile_config_path(&data_dir));
         let selected_nodes = dirs::load_selected_nodes(&data_dir);
@@ -585,6 +612,7 @@ impl CoreController {
             delay_cache: Mutex::new(delay_cache),
             update_busy: AtomicBool::new(false),
             pending_apply_saved_selections: AtomicBool::new(false),
+            pending_sync_log_capacity: AtomicBool::new(false),
             last_buffered_log_seq: AtomicU64::new(0),
             using_buffered_logs: AtomicBool::new(false),
             using_cm_stats: AtomicBool::new(false),
@@ -768,6 +796,9 @@ impl CoreController {
             .checked_sub(Duration::from_secs(elapsed_secs))
             .unwrap_or_else(Instant::now);
         self.shared.using_cm_stats.store(false, Ordering::Release);
+        self.shared
+            .pending_sync_log_capacity
+            .store(true, Ordering::Release);
         self.shared.active_conn_count.store(0, Ordering::Relaxed);
         self.shared
             .using_buffered_logs
@@ -909,7 +940,8 @@ fn spawn_legacy_ws_streams(
                 if let Some(entry) = parse_log_frame(frame, format_utc_hms()) {
                     {
                         let mut snap = shared.snapshot.write();
-                        push_log_entry_bounded(&mut snap, entry);
+                        let max_entries = snap.app_config.effective_log_max_entries();
+                        push_log_entry_bounded_with_limit(&mut snap, entry, max_entries);
                     }
                     shared.notify_ui_throttled();
                 }
@@ -1081,6 +1113,11 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
             .unwrap_or(0);
 
         let diag_open = shared.diagnostics_open.load(Ordering::Acquire);
+        let log_max_entries = shared
+            .snapshot
+            .read()
+            .app_config
+            .effective_log_max_entries();
 
         if let Ok(stats) = client.get_cm_stats().await {
             if !shared.using_cm_stats.swap(true, Ordering::AcqRel) {
@@ -1098,7 +1135,10 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
                     woke_for_diag || stats.log_seq != last_seq || (stats.log_seq > 0 && logs_empty);
                 let logs = if need_logs {
                     let effective_since = if logs_empty { 0 } else { last_seq };
-                    client.get_buffered_logs_since(effective_since).await.ok()
+                    client
+                        .get_buffered_logs_since_with_limit(effective_since, log_max_entries)
+                        .await
+                        .ok()
                 } else {
                     None
                 };
@@ -1140,7 +1180,10 @@ async fn run_telemetry_loop(shared: Arc<SharedState>, mut stop_rx: watch::Receiv
             let last_seq = shared.last_buffered_log_seq.load(Ordering::Relaxed);
             let logs_empty = shared.snapshot.read().logs.is_empty();
             let effective_since = if logs_empty { 0 } else { last_seq };
-            let logs_opt = client.get_buffered_logs_since(effective_since).await.ok();
+            let logs_opt = client
+                .get_buffered_logs_since_with_limit(effective_since, log_max_entries)
+                .await
+                .ok();
 
             let mut snap = shared.snapshot.write();
             snap.uptime_secs = uptime;
@@ -1730,6 +1773,11 @@ rules:
         assert_eq!(patches.lock().len(), 1);
         assert_eq!(patches.lock()[0]["allow-lan"], serde_json::json!(true));
         assert_eq!(patches.lock()[0]["bind-address"], serde_json::json!("*"));
+        assert_eq!(patches.lock()[0]["log-level"], serde_json::json!("info"));
+        assert_eq!(
+            patches.lock()[0]["log-max-entries"],
+            serde_json::json!(cm_types::DEFAULT_LOG_MAX_ENTRIES)
+        );
 
         let mut cfg_lan_off = cfg_lan_on;
         cfg_lan_off.allow_lan = false;
