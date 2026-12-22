@@ -810,7 +810,7 @@ func TestAuthUdsGateway(t *testing.T) {
 
 func TestLogRingBufferCircularWraparound(t *testing.T) {
 	var ring logRingBuffer
-	total := maxBufferedKernelLogs + 35
+	total := defaultBufferedKernelLogs + 35
 	for i := 0; i < total; i++ {
 		ring.Push("info", fmt.Sprintf("entry-%03d", i))
 	}
@@ -827,10 +827,10 @@ func TestLogRingBufferCircularWraparound(t *testing.T) {
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-	if snap.Unchanged || len(snap.Logs) != maxBufferedKernelLogs {
-		t.Fatalf("expected %d entries with unchanged=false, got len=%d unchanged=%v", maxBufferedKernelLogs, len(snap.Logs), snap.Unchanged)
+	if snap.Unchanged || len(snap.Logs) != defaultBufferedKernelLogs {
+		t.Fatalf("expected %d entries with unchanged=false, got len=%d unchanged=%v", defaultBufferedKernelLogs, len(snap.Logs), snap.Unchanged)
 	}
-	firstWant := fmt.Sprintf("entry-%03d", total-maxBufferedKernelLogs)
+	firstWant := fmt.Sprintf("entry-%03d", total-defaultBufferedKernelLogs)
 	lastWant := fmt.Sprintf("entry-%03d", total-1)
 	if snap.Logs[0].Payload != firstWant || snap.Logs[len(snap.Logs)-1].Payload != lastWant {
 		t.Fatalf("circular order mismatch: first=%q (want %q), last=%q (want %q)", snap.Logs[0].Payload, firstWant, snap.Logs[len(snap.Logs)-1].Payload, lastWant)
